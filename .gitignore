@@ -24,5 +24,11 @@ desktop.ini
 .history/
 *.swp
 
-synthesize/elenchos/data/
-synthesize/elenchos/reports/
+services/synthesize/elenchos/data/
+services/synthesize/elenchos/reports/
+
+**/.terraform/
+**/*.tfstate
+**/*.tfstate.backup
+**/*.tfplan
+**/terraform.tfvars
