@@ -43,6 +43,11 @@ spec:
           resources:
             requests:
               storage: 10Gi
+        # the chart's readiness probe script requires ELASTIC_PASSWORD even
+        # with security disabled; ES ignores the auth header, so value is a dummy      
+        extraEnvs:
+          - name: ELASTIC_PASSWORD
+            value: "unused"
   destination:
     server: https://kubernetes.default.svc
     namespace: data
