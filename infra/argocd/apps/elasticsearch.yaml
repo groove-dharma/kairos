@@ -29,7 +29,6 @@ spec:
           enabled: false
         esConfig:
           elasticsearch.yml: |
-            discovery.type: single-node
             xpack.security.enabled: false
             xpack.license.self_generated.type: basic
         resources:
