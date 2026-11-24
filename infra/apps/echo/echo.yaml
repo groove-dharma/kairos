@@ -13,7 +13,7 @@ spec:
       containers:
         - name: echo
           image: hashicorp/http-echo:1.0.0
-          args: ["-text=kairos-v1"]
+          args: ["-text=sync-funciona"]
           ports: [{ containerPort: 5678 }]
 ---
 apiVersion: v1
