@@ -1,0 +1,55 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: elasticsearch
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://helm.elastic.co
+    chart: elasticsearch
+    targetRevision: 8.5.1
+    helm:
+      valuesObject:
+        clusterName: kairos
+        nodeGroup: master
+        # single-node: one replica, soft anti-affinity (default "hard" wants 3 nodes)
+        replicas: 1
+        antiAffinity: soft
+        # custom image pinned: chart 8.5.1 is the last 8.x chart Elastic shipped
+        imageTag: "8.19.25"
+        esMajorVersion: "8"
+        esJavaOpts: "-Xms1g -Xmx1g"
+        # security off: plain http, no certs, no password (parity with the docker ES)
+        # protocol MUST be http explicitly: chart default is https and the
+        # readiness probe would loop forever against a plaintext port
+        protocol: "http"
+        createCert: false
+        secret:
+          enabled: false
+        esConfig:
+          elasticsearch.yml: |
+            discovery.type: single-node
+            xpack.security.enabled: false
+            xpack.license.self_generated.type: basic
+        resources:
+          requests:
+            cpu: 500m
+            memory: 1Gi
+          limits:
+            cpu: "2"
+            memory: 2.5Gi
+        volumeClaimTemplate:
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 10Gi
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: data
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
