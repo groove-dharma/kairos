@@ -4,26 +4,26 @@ provider "kubernetes" {
 }
 
 provider "helm" {
-  kubernetes {
+  kubernetes = {
     config_path    = var.kubeconfig
     config_context = var.context
   }
 }
 
-resource "kubernetes_namespace" "argocd" {
+resource "kubernetes_namespace_v1" "argocd" {
   metadata { name = "argocd" }
 }
 
-resource "kubernetes_namespace" "apps" {
+resource "kubernetes_namespace_v1" "apps" {
   metadata { name = "apps" }
 }
 
 # git over the 9p mount reports "dubious ownership"; the system-level
 # gitconfig whitelists it for the repo-server
-resource "kubernetes_config_map" "argocd_gitconfig" {
+resource "kubernetes_config_map_v1" "argocd_gitconfig" {
   metadata {
     name      = "argocd-gitconfig"
-    namespace = kubernetes_namespace.argocd.metadata[0].name
+    namespace = kubernetes_namespace_v1.argocd.metadata[0].name
   }
 
   data = {
@@ -35,13 +35,13 @@ resource "helm_release" "argocd" {
   name       = "argocd"
   repository = "https://argoproj.github.io/argo-helm"
   chart      = "argo-cd"
-  namespace  = kubernetes_namespace.argocd.metadata[0].name
+  namespace  = kubernetes_namespace_v1.argocd.metadata[0].name
   version    = var.argocd_chart_version
 
   depends_on = [
-    kubernetes_namespace.argocd,
-    kubernetes_namespace.apps,
-    kubernetes_config_map.argocd_gitconfig,
+    kubernetes_namespace_v1.argocd,
+    kubernetes_namespace_v1.apps,
+    kubernetes_config_map_v1.argocd_gitconfig,
   ]
 
   values = [yamlencode({
@@ -54,7 +54,7 @@ resource "helm_release" "argocd" {
         {
           name = "gitconfig"
           configMap = {
-            name = kubernetes_config_map.argocd_gitconfig.metadata[0].name
+            name  = kubernetes_config_map_v1.argocd_gitconfig.metadata[0].name
             items = [{ key = "gitconfig", path = "gitconfig" }]
           }
         }
