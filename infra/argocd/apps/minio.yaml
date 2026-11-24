@@ -1,0 +1,52 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: minio
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://charts.min.io
+    chart: minio
+    targetRevision: 5.4.0
+    helm:
+      valuesObject:
+        mode: standalone
+        image:
+          repository: docker.io/pgsty/silo
+          tag: RELEASE.2026-10-26T00-00-00Z
+          pullPolicy: IfNotPresent
+        mcImage:
+          repository: docker.io/pgsty/silo
+          tag: RELEASE.2026-10-26T00-00-00Z
+          pullPolicy: IfNotPresent
+        existingSecret: "minio-root"
+        resources:
+          requests:
+            memory: 256Mi
+            cpu: 250m
+          limits:
+            memory: 512Mi
+            cpu: 500m
+        persistence:
+          enabled: true
+          size: 20Gi
+        buckets:
+          - name: audios
+            policy: none
+            purge: false
+          - name: attachments
+            policy: none
+            purge: false
+        users: []
+        tls:
+          enabled: false
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: data
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
