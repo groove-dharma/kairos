@@ -9,13 +9,13 @@
       "number_of_replicas": 0,
       "analysis": {
         "filter": {
-          "es_stop": {
+          "en_stop": {
             "type": "stop",
-            "stopwords": "_spanish_"
+            "stopwords": "_english_"
           },
-          "es_plural": {
+          "en_plural": {
             "type": "stemmer",
-            "language": "spanish_plural"
+            "language": "minimal_english"
           }
         },
         "analyzer": {
@@ -24,8 +24,8 @@
             "tokenizer": "standard",
             "filter": [
               "lowercase",
-              "es_stop",
-              "es_plural"
+              "en_stop",
+              "en_plural"
             ]
           }
         }
@@ -39,7 +39,7 @@
         },
         "db": {
           "type": "text",
-          "analyzer": "spanish",
+          "analyzer": "english",
           "fields": {
             "raw": {
               "type": "keyword"
@@ -48,14 +48,14 @@
         },
         "descripcion": {
           "type": "text",
-          "analyzer": "spanish"
+          "analyzer": "english"
         },
         "collection_id": {
           "type": "keyword"
         },
         "collection": {
           "type": "text",
-          "analyzer": "spanish",
+          "analyzer": "english",
           "fields": {
             "raw": {
               "type": "keyword"
@@ -64,14 +64,14 @@
         },
         "notas": {
           "type": "text",
-          "analyzer": "spanish"
+          "analyzer": "english"
         },
         "doc_id": {
           "type": "keyword"
         },
         "doc": {
           "type": "text",
-          "analyzer": "spanish",
+          "analyzer": "english",
           "fields": {
             "raw": {
               "type": "keyword"
@@ -80,14 +80,14 @@
         },
         "concepto": {
           "type": "text",
-          "analyzer": "spanish"
+          "analyzer": "english"
         },
         "bloque_id": {
           "type": "keyword"
         },
         "bloque": {
           "type": "text",
-          "analyzer": "spanish",
+          "analyzer": "english",
           "fields": {
             "raw": {
               "type": "keyword"
@@ -96,7 +96,7 @@
         },
         "contenido": {
           "type": "text",
-          "analyzer": "spanish",
+          "analyzer": "english",
           "fields": {
             "plural": {
               "type": "text",
