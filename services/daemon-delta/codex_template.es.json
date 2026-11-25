@@ -34,7 +34,7 @@
     "mappings": {
       "dynamic": "strict",
       "properties": {
-        "tipo": {
+        "type": {
           "type": "keyword"
         },
         "db": {
@@ -46,7 +46,7 @@
             }
           }
         },
-        "descripcion": {
+        "description": {
           "type": "text",
           "analyzer": "spanish"
         },
@@ -62,7 +62,7 @@
             }
           }
         },
-        "notas": {
+        "notes": {
           "type": "text",
           "analyzer": "spanish"
         },
@@ -78,14 +78,14 @@
             }
           }
         },
-        "concepto": {
+        "concept": {
           "type": "text",
           "analyzer": "spanish"
         },
-        "bloque_id": {
+        "block_id": {
           "type": "keyword"
         },
-        "bloque": {
+        "block": {
           "type": "text",
           "analyzer": "spanish",
           "fields": {
@@ -94,7 +94,7 @@
             }
           }
         },
-        "contenido": {
+        "content": {
           "type": "text",
           "analyzer": "spanish",
           "fields": {
@@ -104,23 +104,23 @@
             }
           }
         },
-        "fecha": {
+        "date": {
           "type": "date",
           "format": "dd/MM/yyyy||yyyy-MM-dd"
         },
-        "orden": {
+        "order": {
           "type": "integer"
         },
-        "estado": {
+        "status": {
           "type": "keyword"
         },
         "version": {
           "type": "integer"
         },
-        "origen": {
+        "origin": {
           "type": "keyword"
         },
-        "creado_en": {
+        "created_at": {
           "type": "date"
         }
       }
