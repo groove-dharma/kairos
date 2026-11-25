@@ -48,6 +48,31 @@ spec:
         extraEnvs:
           - name: ELASTIC_PASSWORD
             value: "unused"
+        # codex index template: mounted from the repo (single source of truth)
+        # and applied by the pod itself on every start (idempotent PUT).
+        # postStart runs concurrently with ES startup: no deadlock possible.
+        extraVolumes:
+          - name: codex-template
+            hostPath:
+              path: /mnt/kairos/services/daemon-delta/codex_template.json
+              type: File
+        extraVolumeMounts:
+          - name: codex-template
+            mountPath: /mnt/codex-template/codex_template.json
+            readOnly: true
+        lifecycle:
+          postStart:
+            exec:
+              command:
+                - bash
+                - -c
+                - |
+                  ES_URL=http://localhost:9200
+                  until [ "$(curl -s -o /dev/null -w '%{http_code}' $ES_URL)" = "200" ]; do sleep 2; done
+                  curl -f -X PUT "$ES_URL/_index_template/codex-tpl" \
+                    -H 'Content-Type: application/json' \
+                    --data-binary @/mnt/codex-template/codex_template.json \
+                    || echo "WARN: codex-tpl install failed"
   destination:
     server: https://kubernetes.default.svc
     namespace: data
