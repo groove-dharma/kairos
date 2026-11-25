@@ -63,6 +63,15 @@ spec:
         lifecycle:
           postStart:
             exec:
+            # Language selector: change the .es.json to .en.json for english or .fr.json for french. Examples below.
+            # curl -f -X PUT "$ES_URL/_index_template/codex-tpl" \
+                  #   -H 'Content-Type: application/json' \
+                  #   --data-binary @/mnt/codex-template/codex_template.en.json \
+                  #   || echo "WARN: codex-tpl install failed"
+                  # curl -f -X PUT "$ES_URL/_index_template/codex-tpl" \
+                  #   -H 'Content-Type: application/json' \
+                  #   --data-binary @/mnt/codex-template/codex_template.fr.json \
+                  #   || echo "WARN: codex-tpl install failed"
               command:
                 - bash
                 - -c
@@ -71,7 +80,7 @@ spec:
                   until [ "$(curl -s -o /dev/null -w '%{http_code}' $ES_URL)" = "200" ]; do sleep 2; done
                   curl -f -X PUT "$ES_URL/_index_template/codex-tpl" \
                     -H 'Content-Type: application/json' \
-                    --data-binary @/mnt/codex-template/codex_template.json \
+                    --data-binary @/mnt/codex-template/codex_template.es.json \
                     || echo "WARN: codex-tpl install failed"
   destination:
     server: https://kubernetes.default.svc
