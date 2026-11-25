@@ -51,36 +51,35 @@ spec:
         # codex index template: mounted from the repo (single source of truth)
         # and applied by the pod itself on every start (idempotent PUT).
         # postStart runs concurrently with ES startup: no deadlock possible.
+        # Language selector: the ONLY place the installation declares its
+          # language. Accepted values: es, en, fr.
+          - name: CODEX_LANG
+            value: "es"
+        # Mount the whole daemon-delta folder so every language file is
+        # visible; this volume never changes again.
         extraVolumes:
           - name: codex-template
             hostPath:
-              path: /mnt/kairos/services/daemon-delta/codex_template.json
-              type: File
+              path: /mnt/kairos/services/daemon-delta
+              type: Directory
         extraVolumeMounts:
           - name: codex-template
-            mountPath: /mnt/codex-template/codex_template.json
+            mountPath: /mnt/codex-template
             readOnly: true
         lifecycle:
           postStart:
             exec:
-            # Language selector: change the .es.json to .en.json for english or .fr.json for french. Examples below.
-            # curl -f -X PUT "$ES_URL/_index_template/codex-tpl" \
-                  #   -H 'Content-Type: application/json' \
-                  #   --data-binary @/mnt/codex-template/codex_template.en.json \
-                  #   || echo "WARN: codex-tpl install failed"
-                  # curl -f -X PUT "$ES_URL/_index_template/codex-tpl" \
-                  #   -H 'Content-Type: application/json' \
-                  #   --data-binary @/mnt/codex-template/codex_template.fr.json \
-                  #   || echo "WARN: codex-tpl install failed"
               command:
                 - bash
                 - -c
                 - |
                   ES_URL=http://localhost:9200
+                  TPL="/mnt/codex-template/codex_template.${CODEX_LANG:-es}.json"
                   until [ "$(curl -s -o /dev/null -w '%{http_code}' $ES_URL)" = "200" ]; do sleep 2; done
+                  echo "installing codex template: $TPL"
                   curl -f -X PUT "$ES_URL/_index_template/codex-tpl" \
                     -H 'Content-Type: application/json' \
-                    --data-binary @/mnt/codex-template/codex_template.es.json \
+                    --data-binary @"$TPL" \
                     || echo "WARN: codex-tpl install failed"
   destination:
     server: https://kubernetes.default.svc
