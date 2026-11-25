@@ -38,7 +38,32 @@ spec:
           - name: attachments
             policy: none
             purge: false
-        users: []
+          - name: deltas
+            policy: none
+            purge: false
+        # daemon-delta user: scoped to the deltas bucket only (least
+        # privilege); the secret comes from the k8s Secret, never inline.
+        policies:
+          - name: deltas-rw
+            statements:
+              - effect: Allow
+                resources:
+                  - 'arn:aws:s3:::deltas'
+                actions:
+                  - "s3:ListBucket"
+                  - "s3:GetBucketLocation"
+              - effect: Allow
+                resources:
+                  - 'arn:aws:s3:::deltas/*'
+                actions:
+                  - "s3:GetObject"
+                  - "s3:PutObject"
+                  - "s3:DeleteObject"
+        users:
+          - accessKey: delta-daemon
+            existingSecret: minio-delta-daemon
+            existingSecretKey: secretKey
+            policy: deltas-rw
         tls:
           enabled: false
   destination:

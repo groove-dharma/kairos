@@ -1,0 +1,22 @@
+image:
+  repository: daemon-delta
+  tag: local
+  pullPolicy: IfNotPresent
+
+esUrl: "http://kairos-master.data.svc.cluster.local:9200"
+s3Endpoint: "http://minio.data.svc.cluster.local:9000"
+s3Bucket: deltas
+deltaPoll: 10
+
+s3:
+  accessKey: delta-daemon
+  existingSecret: minio-delta-daemon
+  secretKey: secretKey
+
+resources:
+  requests:
+    memory: 64Mi
+    cpu: 50m
+  limits:
+    memory: 128Mi
+    cpu: 250m

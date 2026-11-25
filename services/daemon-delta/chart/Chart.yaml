@@ -1,0 +1,6 @@
+apiVersion: v2
+name: daemon-delta
+description: Applies codex deltas from MinIO to Elasticsearch and regenerates the .md views.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

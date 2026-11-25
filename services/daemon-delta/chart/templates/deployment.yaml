@@ -1,0 +1,40 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: daemon-delta
+  labels:
+    app: daemon-delta
+spec:
+  replicas: 1
+  # One writer on the inbox: never two pods polling it.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: daemon-delta
+  template:
+    metadata:
+      labels:
+        app: daemon-delta
+    spec:
+      containers:
+        - name: daemon-delta
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: ES_URL
+              value: {{ .Values.esUrl | quote }}
+            - name: S3_ENDPOINT
+              value: {{ .Values.s3Endpoint | quote }}
+            - name: S3_BUCKET
+              value: {{ .Values.s3Bucket | quote }}
+            - name: DELTA_POLL
+              value: {{ .Values.deltaPoll | quote }}
+            - name: S3_ACCESS_KEY
+              value: {{ .Values.s3.accessKey | quote }}
+            - name: S3_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.s3.existingSecret | quote }}
+                  key: {{ .Values.s3.secretKey | quote }}
+          resources: {{- toYaml .Values.resources | nindent 12 }}
