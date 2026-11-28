@@ -13,16 +13,11 @@ spec:
       valuesObject:
         clusterName: kairos
         nodeGroup: master
-        # single-node: one replica, soft anti-affinity (default "hard" wants 3 nodes)
         replicas: 1
         antiAffinity: soft
-        # custom image pinned: chart 8.5.1 is the last 8.x chart Elastic shipped
         imageTag: "8.19.25"
         esMajorVersion: "8"
         esJavaOpts: "-Xms1g -Xmx1g"
-        # security off: plain http, no certs, no password (parity with the docker ES)
-        # protocol MUST be http explicitly: chart default is https and the
-        # readiness probe would loop forever against a plaintext port
         protocol: "http"
         createCert: false
         secret:
@@ -43,8 +38,6 @@ spec:
           resources:
             requests:
               storage: 10Gi
-        # the chart's readiness probe script requires ELASTIC_PASSWORD even
-        # with security disabled; ES ignores the auth header, so value is a dummy
         extraEnvs:
           - name: ELASTIC_PASSWORD
             value: "unused"
@@ -55,16 +48,15 @@ spec:
         # Index templates (codex + kairos): mounted from the repo (single
         # source of truth) and applied by the pod itself on every start
         # (idempotent PUT). postStart runs concurrently with ES startup:
-        # no deadlock possible. Mount the whole daemon-delta folder so every
-        # template file is visible; this volume never changes again.
+        # no deadlock possible.
         extraVolumes:
-          - name: codex-template
+          - name: index-templates
             hostPath:
-              path: /mnt/kairos/services/daemon-delta
+              path: /mnt/kairos/infra/argocd/data/elasticsearch
               type: Directory
         extraVolumeMounts:
-          - name: codex-template
-            mountPath: /mnt/codex-template
+          - name: index-templates
+            mountPath: /mnt/index-templates
             readOnly: true
         lifecycle:
           postStart:
@@ -75,7 +67,7 @@ spec:
                 - |
                   ES_URL=http://localhost:9200
                   until [ "$(curl -s -o /dev/null -w '%{http_code}' $ES_URL)" = "200" ]; do sleep 2; done
-                  CODEX_TPL="/mnt/codex-template/codex_template.${CODEX_LANG:-es}.json"
+                  CODEX_TPL="/mnt/index-templates/codex_template.${CODEX_LANG:-es}.json"
                   echo "installing codex template: $CODEX_TPL"
                   curl -f -X PUT "$ES_URL/_index_template/codex-tpl" \
                     -H 'Content-Type: application/json' \
@@ -84,9 +76,7 @@ spec:
                   # kairos index templates: one loop installs every
                   # kairos_*.json in the mount; the ES template name
                   # derives from the file name (file = source of truth).
-                  # Future templates (jobs, chunks) install themselves
-                  # the day their file lands in the folder.
-                  for TPL_FILE in /mnt/codex-template/kairos_*.json; do
+                  for TPL_FILE in /mnt/index-templates/kairos_*.json; do
                     TPL_NAME="${TPL_FILE##*/}"
                     TPL_NAME="${TPL_NAME%.json}"
                     echo "installing index template: $TPL_NAME"

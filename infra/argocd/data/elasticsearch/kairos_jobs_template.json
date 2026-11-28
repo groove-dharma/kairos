@@ -1,0 +1,28 @@
+{
+  "index_patterns": ["kairos-jobs*"],
+  "priority": 200,
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0
+    },
+    "mappings": {
+      "dynamic": "strict",
+      "properties": {
+        "note_id":         { "type": "keyword" },
+        "job_type":        { "type": "keyword" },
+        "phase":           { "type": "integer" },
+        "status":          { "type": "keyword" },
+        "attempts":        { "type": "integer" },
+        "lease_until":     { "type": "date" },
+        "next_attempt_at": { "type": "date" },
+        "last_error":      { "type": "text", "index": false },
+        "payload":         { "type": "object", "dynamic": false },
+        "result":          { "type": "object", "dynamic": false },
+        "created_at":      { "type": "date" },
+        "updated_at":      { "type": "date" },
+        "completed_at":    { "type": "date" }
+      }
+    }
+  }
+}

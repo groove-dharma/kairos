@@ -1,0 +1,23 @@
+{
+  "index_patterns": ["kairos-chunks*"],
+  "priority": 200,
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0
+    },
+    "mappings": {
+      "dynamic": "strict",
+      "properties": {
+        "note_id":      { "type": "keyword" },
+        "chunk_index":  { "type": "integer" },
+        "content":      { "type": "text" },
+        "model":        { "type": "keyword" },
+        "dense_vector": { "type": "dense_vector", "dims": 768,
+                           "index": true, "similarity": "cosine" },
+        "meta":         { "type": "object", "dynamic": false },
+        "created_at":   { "type": "date" }
+      }
+    }
+  }
+}
