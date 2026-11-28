@@ -12,6 +12,7 @@ spec:
     directory:
       recurse: true
       include: "*.yaml"
+      exclude: root.yaml
   destination:
     server: https://kubernetes.default.svc
     namespace: argocd
