@@ -1,0 +1,58 @@
+{
+  "index_patterns": ["kairos-notes*"],
+  "priority": 200,
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0
+    },
+    "mappings": {
+      "dynamic": "strict",
+      "properties": {
+        "original":        { "type": "text" },
+        "revised":         { "type": "text" },
+        "title":           { "type": "text",
+                             "fields": { "keyword": { "type": "keyword" } } },
+        "doc_type":        { "type": "keyword" },
+        "tags":            { "type": "keyword" },
+        "metadata": {
+          "dynamic": false,
+          "properties": {
+            "ai_extracted": {
+              "dynamic": "strict",
+              "properties": {
+                "abstract":         { "type": "text" },
+                "document_type":    { "type": "keyword" },
+                "domain":           { "type": "keyword" },
+                "sub_domain":       { "type": "keyword" },
+                "keywords":         { "type": "keyword" },
+                "language":         { "type": "keyword" },
+                "references_count": { "type": "integer" }
+              }
+            }
+          }
+        },
+        "dense_vector":    { "type": "dense_vector", "dims": 768,
+                             "index": true, "similarity": "cosine" },
+        "created_at":      { "type": "date" },
+        "updated_at":      { "type": "date" },
+        "deleted_at":      { "type": "date" },
+        "source":          { "type": "keyword" },
+        "attachment": {
+          "dynamic": false,
+          "properties": {
+            "bucket":   { "type": "keyword" },
+            "key":      { "type": "keyword" },
+            "sha256":   { "type": "keyword" },
+            "bytes":    { "type": "long" },
+            "duration":  { "type": "float" },
+            "mime":     { "type": "keyword" }
+          }
+        },
+        "conversation_id": { "type": "keyword" },
+        "box_index":       { "type": "integer" },
+        "covers_until":    { "type": "keyword" }
+      }
+    }
+  }
+}

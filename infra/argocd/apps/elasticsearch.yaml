@@ -44,19 +44,19 @@ spec:
             requests:
               storage: 10Gi
         # the chart's readiness probe script requires ELASTIC_PASSWORD even
-        # with security disabled; ES ignores the auth header, so value is a dummy      
+        # with security disabled; ES ignores the auth header, so value is a dummy
         extraEnvs:
           - name: ELASTIC_PASSWORD
             value: "unused"
-        # codex index template: mounted from the repo (single source of truth)
-        # and applied by the pod itself on every start (idempotent PUT).
-        # postStart runs concurrently with ES startup: no deadlock possible.
-        # Language selector: the ONLY place the installation declares its
+          # Language selector: the ONLY place the installation declares its
           # language. Accepted values: es, en, fr.
           - name: CODEX_LANG
             value: "es"
-        # Mount the whole daemon-delta folder so every language file is
-        # visible; this volume never changes again.
+        # Index templates (codex + kairos): mounted from the repo (single
+        # source of truth) and applied by the pod itself on every start
+        # (idempotent PUT). postStart runs concurrently with ES startup:
+        # no deadlock possible. Mount the whole daemon-delta folder so every
+        # template file is visible; this volume never changes again.
         extraVolumes:
           - name: codex-template
             hostPath:
@@ -74,13 +74,27 @@ spec:
                 - -c
                 - |
                   ES_URL=http://localhost:9200
-                  TPL="/mnt/codex-template/codex_template.${CODEX_LANG:-es}.json"
                   until [ "$(curl -s -o /dev/null -w '%{http_code}' $ES_URL)" = "200" ]; do sleep 2; done
-                  echo "installing codex template: $TPL"
+                  CODEX_TPL="/mnt/codex-template/codex_template.${CODEX_LANG:-es}.json"
+                  echo "installing codex template: $CODEX_TPL"
                   curl -f -X PUT "$ES_URL/_index_template/codex-tpl" \
                     -H 'Content-Type: application/json' \
-                    --data-binary @"$TPL" \
+                    --data-binary @"$CODEX_TPL" \
                     || echo "WARN: codex-tpl install failed"
+                  # kairos index templates: one loop installs every
+                  # kairos_*.json in the mount; the ES template name
+                  # derives from the file name (file = source of truth).
+                  # Future templates (jobs, chunks) install themselves
+                  # the day their file lands in the folder.
+                  for TPL_FILE in /mnt/codex-template/kairos_*.json; do
+                    TPL_NAME="${TPL_FILE##*/}"
+                    TPL_NAME="${TPL_NAME%.json}"
+                    echo "installing index template: $TPL_NAME"
+                    curl -f -X PUT "$ES_URL/_index_template/$TPL_NAME" \
+                      -H 'Content-Type: application/json' \
+                      --data-binary @"$TPL_FILE" \
+                      || echo "WARN: $TPL_NAME install failed"
+                  done
   destination:
     server: https://kubernetes.default.svc
     namespace: data
