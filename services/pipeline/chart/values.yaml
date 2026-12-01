@@ -1,0 +1,16 @@
+image:
+  repository: ghcr.io/groove-dharma/kairos/pipeline
+  tag: feat-k8s-v1
+  pullPolicy: Always
+
+service:
+  port: 8000
+
+api:
+  replicas: 1
+
+worker:
+  replicas: 1
+
+es:
+  url: http://kairos-master.data.svc.cluster.local:9200

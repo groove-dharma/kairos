@@ -1,7 +1,7 @@
 image:
-  repository: daemon-delta
-  tag: local
-  pullPolicy: IfNotPresent
+  repository: ghcr.io/groove-dharma/kairos/daemon-delta
+  tag: feat-k8s-v1
+  pullPolicy: Always
 
 esUrl: "http://kairos-master.data.svc.cluster.local:9200"
 s3Endpoint: "http://minio.data.svc.cluster.local:9000"
