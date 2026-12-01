@@ -2,18 +2,22 @@
 
 Claim protocol (the race-free heart):
 - claim: GET the job, then update to running with if_seq_no from that GET.
-  A second claimer gets a 409 and walks away.
-- complete/fail: update with the if_seq_no from OUR claim. If the job was
-  re-enqueued under our feet, we get a 409 and the stale result is discarded.
+  The handle carries the version FROM THE UPDATE RESPONSE (post-claim), so
+  that complete/fail sign with the current version and a 409 means "someone
+  re-enqueued this job mid-run".
+- complete/fail: update with if_seq_no from OUR claim. 409 = stale result.
 - reap: running jobs whose lease expired go back to the retry queue.
 - indexes are born lazily from the templates on first write; before that,
   every board query reads as empty, never as a crash.
+- a transient unavailable ES (shard birth window, overload) reads as
+  "retry next cycle", never as a worker death: killing the pod cures
+  nothing on the ES side.
 """
 
 import os
 from datetime import datetime, timedelta, timezone
 
-from elasticsearch import AsyncElasticsearch, ConflictError, NotFoundError
+from elasticsearch import AsyncElasticsearch, ApiError, ConflictError, NotFoundError
 
 DEFAULT_ES_URL = "http://kairos-master.data.svc.cluster.local:9200"
 
@@ -37,11 +41,15 @@ class PipelineES:
         self.max_attempts = max_attempts
 
     async def _search(self, **kwargs):
-        """Search that treats a missing index as an empty result."""
+        """Search that reads empty when the index is missing or ES is briefly unavailable."""
         try:
             return await self.es.search(**kwargs)
         except NotFoundError:
             return None
+        except ApiError as exc:
+            if getattr(exc, "status_code", None) in (502, 503, 504):
+                return None  # shard birth window or overload: retry next cycle
+            raise
 
     # ---- notes -----------------------------------------------------------
 
@@ -92,7 +100,12 @@ class PipelineES:
         return [hit["_id"] for hit in res["hits"]["hits"]]
 
     async def claim(self, job_id):
-        """Claim via optimistic concurrency. Returns the handle or None."""
+        """Claim via optimistic concurrency. Returns the handle or None.
+
+        The handle carries the post-claim version (from the update response):
+        complete/fail must sign with the version the claim produced, not the
+        one that existed before it.
+        """
         job, seq, term = await self.get_job(job_id)
         if job is None or job["status"] not in ("pending", "failed"):
             return None
@@ -103,11 +116,12 @@ class PipelineES:
             "updated_at": now_iso(),
         }
         try:
-            await self.es.update(index=self.jobs_index, id=job_id, doc=doc,
-                                 if_seq_no=seq, if_primary_term=term, retry_on_conflict=0)
+            res = await self.es.update(index=self.jobs_index, id=job_id, doc=doc,
+                                       if_seq_no=seq, if_primary_term=term, retry_on_conflict=0)
         except ConflictError:
             return None  # another worker claimed it first
-        return {"id": job_id, "seq": seq, "term": term, **job, **doc}
+        return {"id": job_id, "seq": res["_seq_no"], "term": res["_primary_term"],
+                **job, **doc}
 
     async def complete(self, handle, result) -> bool:
         doc = {
