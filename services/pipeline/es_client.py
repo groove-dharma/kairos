@@ -6,6 +6,8 @@ Claim protocol (the race-free heart):
 - complete/fail: update with the if_seq_no from OUR claim. If the job was
   re-enqueued under our feet, we get a 409 and the stale result is discarded.
 - reap: running jobs whose lease expired go back to the retry queue.
+- indexes are born lazily from the templates on first write; before that,
+  every board query reads as empty, never as a crash.
 """
 
 import os
@@ -33,6 +35,13 @@ class PipelineES:
         self.lease_secs = lease_secs
         self.backoff = tuple(backoff)
         self.max_attempts = max_attempts
+
+    async def _search(self, **kwargs):
+        """Search that treats a missing index as an empty result."""
+        try:
+            return await self.es.search(**kwargs)
+        except NotFoundError:
+            return None
 
     # ---- notes -----------------------------------------------------------
 
@@ -76,8 +85,10 @@ class PipelineES:
                 {"range": {"next_attempt_at": {"lte": "now"}}},
             ]}},
         ], "minimum_should_match": 1}}
-        res = await self.es.search(index=self.jobs_index, query=query,
-                                   sort=[{"phase": "asc"}, {"created_at": "asc"}], size=limit)
+        res = await self._search(index=self.jobs_index, query=query,
+                                 sort=[{"phase": "asc"}, {"created_at": "asc"}], size=limit)
+        if res is None:
+            return []
         return [hit["_id"] for hit in res["hits"]["hits"]]
 
     async def claim(self, job_id):
@@ -142,7 +153,9 @@ class PipelineES:
             {"term": {"status": "running"}},
             {"range": {"lease_until": {"lte": "now"}}},
         ]}}
-        res = await self.es.search(index=self.jobs_index, query=query, size=50)
+        res = await self._search(index=self.jobs_index, query=query, size=50)
+        if res is None:
+            return 0
         reaped = 0
         for hit in res["hits"]["hits"]:
             job, seq, term = await self.get_job(hit["_id"])
@@ -163,12 +176,16 @@ class PipelineES:
         else:
             query = {"match_all": {}}
             sort = [{"created_at": "desc"}]
-        res = await self.es.search(index=self.jobs_index, query=query, sort=sort, size=size)
+        res = await self._search(index=self.jobs_index, query=query, sort=sort, size=size)
+        if res is None:
+            return []
         return [{"id": hit["_id"], **hit["_source"]} for hit in res["hits"]["hits"]]
 
     async def job_stats(self):
-        res = await self.es.search(index=self.jobs_index, query={"match_all": {}}, size=0,
-                                   aggs={"by_status": {"terms": {"field": "status"}}})
+        res = await self._search(index=self.jobs_index, query={"match_all": {}}, size=0,
+                                 aggs={"by_status": {"terms": {"field": "status"}}})
+        if res is None:
+            return {}
         return {bucket["key"]: bucket["doc_count"]
                 for bucket in res["aggregations"]["by_status"]["buckets"]}
 

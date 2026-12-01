@@ -68,37 +68,39 @@ async def main():
     )
     concurrency = int(wcfg.get("concurrency", 3))
     poll_secs = float(wcfg.get("poll_secs", 2))
+    try:
+        log.info("pipeline worker up: %d job(s) declared, concurrency=%d, poll=%ss",
+                 len(config["jobs"]), concurrency, poll_secs)
+        reaped = await es.reap_expired()
+        if reaped:
+            log.info("startup reap: %d lease-expired job(s) returned to the retry queue", reaped)
 
-    log.info("pipeline worker up: %d job(s) declared, concurrency=%d, poll=%ss",
-             len(config["jobs"]), concurrency, poll_secs)
-    reaped = await es.reap_expired()
-    if reaped:
-        log.info("startup reap: %d lease-expired job(s) returned to the retry queue", reaped)
+        active = set()
+        while True:
+            for task in [t for t in active if t.done()]:
+                active.discard(task)
+                if not task.cancelled() and task.exception():
+                    log.error("job task crashed: %s", task.exception())
 
-    active = set()
-    while True:
-        for task in [t for t in active if t.done()]:
-            active.discard(task)
-            if not task.cancelled() and task.exception():
-                log.error("job task crashed: %s", task.exception())
+            await es.reap_expired()
 
-        await es.reap_expired()
+            while len(active) < concurrency:
+                candidates = await es.find_candidates(limit=concurrency)
+                claimed = 0
+                for job_id in candidates:
+                    if len(active) >= concurrency:
+                        break
+                    handle = await es.claim(job_id)
+                    if handle is None:
+                        continue
+                    active.add(asyncio.create_task(execute_job(es, config, handle)))
+                    claimed += 1
+                if claimed == 0:
+                    break  # queue drained; nothing to do this cycle
 
-        while len(active) < concurrency:
-            candidates = await es.find_candidates(limit=concurrency)
-            claimed = 0
-            for job_id in candidates:
-                if len(active) >= concurrency:
-                    break
-                handle = await es.claim(job_id)
-                if handle is None:
-                    continue
-                active.add(asyncio.create_task(execute_job(es, config, handle)))
-                claimed += 1
-            if claimed == 0:
-                break  # queue drained; nothing to do this cycle
-
-        await asyncio.sleep(poll_secs)
+            await asyncio.sleep(poll_secs)
+    finally:
+        await es.close()
 
 
 if __name__ == "__main__":
