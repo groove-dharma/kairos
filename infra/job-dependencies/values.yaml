@@ -9,6 +9,13 @@ gliner:
   model: urchade/gliner_multi-v2.1
   cache:
     size: 2Gi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 3Gi
 
 # pyannote (speaker diarization): off until its turn.
 # Enabling it will require its HuggingFace token Secret first.

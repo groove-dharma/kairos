@@ -55,13 +55,7 @@ spec:
               port: {{ .Values.gliner.port }}
             initialDelaySeconds: 60
             periodSeconds: 30
-          resources:
-            requests:
-              cpu: 100m
-              memory: 512Mi
-            limits:
-              cpu: "1"
-              memory: 2Gi
+          resources: {{- toYaml .Values.gliner.resources | nindent 12 }}
       volumes:
         - name: model-cache
           persistentVolumeClaim:
