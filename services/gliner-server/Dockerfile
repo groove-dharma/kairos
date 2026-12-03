@@ -5,7 +5,8 @@ WORKDIR /app
 # CPU torch first from its own index (much smaller image), then the author's package.
 RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch
 
-RUN pip install --no-cache-dir gliner fastapi uvicorn
+# protobuf + tiktoken: the DeBERTa-v3 tokenizer needs one of the two paths to load.
+RUN pip install --no-cache-dir gliner fastapi uvicorn protobuf tiktoken
 
 COPY . .
 
