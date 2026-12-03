@@ -17,9 +17,8 @@ provider:
 
 # Optional GLiNER NER service (local model container).
 # Consumed by concepts (tier-0) and references (entity extraction).
-# Deployed together with the first script that needs it; null until then.
 gliner:
-  url: null  # future: http://gliner.apps.svc.cluster.local:8090
+  url: http://gliner.apps.svc.cluster.local:8090
 
 notes_index: kairos-notes
 jobs_index: kairos-jobs

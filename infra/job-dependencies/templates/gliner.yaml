@@ -1,0 +1,82 @@
+{{- if .Values.gliner.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: gliner-models
+  labels:
+    app: gliner
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: {{ .Values.gliner.cache.size }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gliner
+  labels:
+    app: gliner
+spec:
+  replicas: 1
+  # RWO cache: the new pod mounts only after the old one is gone.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: gliner
+  template:
+    metadata:
+      labels:
+        app: gliner
+    spec:
+      containers:
+        - name: gliner
+          image: {{ .Values.gliner.image }}
+          imagePullPolicy: {{ .Values.gliner.pullPolicy }}
+          env:
+            - name: GLINER_MODEL
+              value: {{ .Values.gliner.model | quote }}
+          ports:
+            - containerPort: {{ .Values.gliner.port }}
+          volumeMounts:
+            - name: model-cache
+              mountPath: /root/.cache/huggingface/hub
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: {{ .Values.gliner.port }}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: {{ .Values.gliner.port }}
+            initialDelaySeconds: 60
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 100m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 2Gi
+      volumes:
+        - name: model-cache
+          persistentVolumeClaim:
+            claimName: gliner-models
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gliner
+  labels:
+    app: gliner
+spec:
+  selector:
+    app: gliner
+  ports:
+    - port: {{ .Values.gliner.port }}
+      targetPort: {{ .Values.gliner.port }}
+{{- end }}

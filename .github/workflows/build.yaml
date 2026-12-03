@@ -20,7 +20,7 @@ jobs:
     strategy:
       # Cluster services with their own image. Add new ones here when they deploy.
       matrix:
-        service: [daemon-delta, pipeline]
+        service: [daemon-delta, pipeline, gliner-server]
     steps:
       - uses: actions/checkout@v4
 
