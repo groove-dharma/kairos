@@ -62,6 +62,11 @@ class PipelineES:
             return res["_source"]
         except NotFoundError:
             return None
+    
+    async def update_note(self, note_id, doc):
+        """Partial update with merge retries (parallel writers on one note)."""
+        await self.es.update(index=self.notes_index, id=note_id,
+                             doc=doc, retry_on_conflict=3)
 
     # ---- jobs ------------------------------------------------------------
 

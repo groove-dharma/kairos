@@ -28,6 +28,18 @@ spec:
           env:
             - name: ES_URL
               value: {{ .Values.es.url | quote }}
+            - name: S3_ENDPOINT
+              value: "http://minio.data.svc.cluster.local:9000"
+            - name: S3_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: minio-pipeline
+                  key: S3_ACCESS_KEY
+            - name: S3_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: minio-pipeline
+                  key: S3_SECRET_KEY
           ports:
             - containerPort: 8000
           readinessProbe:

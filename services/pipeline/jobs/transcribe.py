@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""transcribe: audio attachment to text, written as the note's original.
+
+Replicates the absorbed STT proxy as a job: ffprobe for duration and format,
+convert only formats the transcription endpoint does not accept, pick the
+model by duration (primary under the threshold, fallback above or on
+refusal), one SDK call, plain text back. No response_format: the endpoint
+rejects it. Long audios (at or above the threshold) fail closed until the
+chunk job exists.
+"""
+
+import asyncio
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+import _lib
+
+SUPPORTED_FORMATS = ("mp3", "mov", "mp4", "m4a")
+
+
+def _ffprobe(path):
+    out = subprocess.run(
+        ["ffprobe", "-v", "quiet", "-show_entries",
+         "format=duration,format_name", "-of", "json", path],
+        capture_output=True, text=True, timeout=30, check=True).stdout
+    fmt = json.loads(out).get("format", {})
+    duration = float(fmt["duration"]) if "duration" in fmt else None
+    return duration, fmt.get("format_name")
+
+
+def _needs_conversion(format_name):
+    if not format_name:
+        return True
+    return not any(f in format_name.lower() for f in SUPPORTED_FORMATS)
+
+
+def _convert_mp3(src, dst):
+    return subprocess.run(
+        ["ffmpeg", "-i", src, "-codec:a", "libmp3lame", "-b:a", "128k",
+         "-nostdin", "-nostats", "-loglevel", "error", "-y", dst],
+        capture_output=True, text=True, timeout=300).returncode == 0
+
+
+def _sdk_call(client, path, name, content_type, model):
+    async def call():
+        with open(path, "rb") as f:
+            return await client.audio.transcriptions.create(
+                file=(name, f, content_type), model=model)
+    return asyncio.run(call())
+
+
+def main() -> int:
+    payload = json.loads(sys.stdin.read())
+    job = payload.get("job") or {}
+    note = payload.get("note") or {}
+    cfg = payload.get("config") or {}
+    es = payload.get("es") or {}
+    note_id = job.get("note_id")
+
+    if not os.environ.get("TINFOIL_API_KEY"):
+        print("TINFOIL_API_KEY not set for the worker pod", file=sys.stderr)
+        return 1
+
+    attachment = note.get("attachment") or {}
+    bucket = attachment.get("bucket") or cfg.get("bucket") or "audios"
+    key = attachment.get("key") or ""
+    if not key:
+        print("note has no attachment key to transcribe", file=sys.stderr)
+        return 1
+
+    try:
+        import minio
+        import tinfoil
+        endpoint = os.environ.get(
+            "S3_ENDPOINT", "http://minio.data.svc.cluster.local:9000"
+        ).replace("http://", "").replace("https://", "")
+        mc = minio.Minio(endpoint,
+                          access_key=os.environ["S3_ACCESS_KEY"],
+                          secret_key=os.environ["S3_SECRET_KEY"],
+                          secure=False)
+        client = tinfoil.AsyncTinfoilAI(
+            api_key=os.environ["TINFOIL_API_KEY"],
+            timeout=float(cfg.get("request_timeout", 60)))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            suffix = os.path.splitext(key)[1] or ".m4a"
+            src = os.path.join(tmp, "audio" + suffix)
+            mc.fget_object(bucket, key, src)
+
+            duration, format_name = _ffprobe(src)
+            forward = src
+            name = os.path.basename(key)
+            content_type = "application/octet-stream"
+            if _needs_conversion(format_name):
+                mp3 = os.path.join(tmp, "audio.mp3")
+                if _convert_mp3(src, mp3):
+                    forward = mp3
+                    name = name.rsplit(".", 1)[0] + ".mp3"
+                    content_type = "audio/mpeg"
+
+            threshold = float(cfg.get("duration_threshold", 1800))
+            if duration and duration >= threshold:
+                print(f"audio is {duration:.0f}s (threshold {threshold:.0f}s): "
+                      "long-audio chunking is not built yet", file=sys.stderr)
+                return 1
+
+            primary = cfg.get("primary_model", "voxtral-small-24b")
+            fallback = cfg.get("fallback_model", "whisper-large-v3-turbo")
+            model = primary if (duration or 0) < threshold else fallback
+            try:
+                resp = _sdk_call(client, forward, name, content_type, model)
+            except Exception as exc:
+                if model == primary:
+                    print(f"primary refused ({exc}); falling back",
+                          file=sys.stderr)
+                    model = fallback
+                    resp = _sdk_call(client, forward, name, content_type, model)
+                else:
+                    raise
+            text = (getattr(resp, "text", "") or "").strip()
+            if not text:
+                raise _lib.Permanent("transcription came back empty")
+
+            _lib.es_update(es, note_id, {
+                "original": text,
+                "updated_at": _lib.now_iso(),
+                "metadata": {"transcription": {
+                    "model": model, "duration": duration,
+                }},
+            })
+    except _lib.Permanent as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    except KeyError as exc:
+        print(f"missing env {exc}", file=sys.stderr)
+        return 1
+    except subprocess.CalledProcessError as exc:
+        print(f"ffprobe/ffmpeg failed: {exc.stderr or exc}", file=sys.stderr)
+        return 1
+    except Exception as exc:
+        print(f"transcribe failed: {exc}", file=sys.stderr)
+        return 2
+
+    print(json.dumps({"job_type": job.get("job_type"), "note_id": note_id,
+                      "ok": True, "text_len": len(text),
+                      "duration": duration, "model": model}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -45,7 +45,7 @@ document_types:
     treatment:
       revision: box # the conversation's box IS its revision
       steps:
-        not_include: []
+        not_include: [transcribe]
   voice-memo-semantic:
     extensions: [aac, m4a, mp3, wav, ogg, flac]
     mime_prefixes: ["audio/"]
@@ -59,22 +59,22 @@ document_types:
     treatment:
       revision: format
       steps:
-        not_include: []
+        not_include: [transcribe]
   personal-memory:
     treatment:
       revision: format
       steps:
-        not_include: []
+        not_include: [transcribe]
   journal:
     treatment:
       revision: format
       steps:
-        not_include: []
+        not_include: [transcribe]
   plaintext:
     treatment:
       revision: format
       steps:
-        not_include: []
+        not_include: [transcribe]
 
 worker:
   concurrency: 3
@@ -87,13 +87,27 @@ jobs:
   doc_type:
     script: jobs/doc_type.py
     phase: 1
-    followups: [concepts, references]
+    followups: [transcribe]
     model: null # deterministic detection ladder, no LLM
     timeout_secs: 60
     prompt: null
     config:
       default_type: plaintext # confidence 0.1 when nothing matches
 
+  transcribe:
+    script: jobs/transcribe.py
+    phase: 2
+    followups: [concepts, references]
+    model: null
+    timeout_secs: 300
+    prompt: null
+    config:
+      primary_model: voxtral-small-24b
+      fallback_model: whisper-large-v3-turbo
+      duration_threshold: 1800 # at or above: chunking (not built yet) fails closed
+      request_timeout: 60 # per SDK call
+      bucket: audios
+      
   concepts:
     script: jobs/concepts.py
     phase: 2

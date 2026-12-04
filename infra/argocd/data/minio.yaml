@@ -59,11 +59,30 @@ spec:
                   - "s3:GetObject"
                   - "s3:PutObject"
                   - "s3:DeleteObject"
+          # pipeline user: read-write on audios; the api uploads, the worker fetches
+          - name: audios-rw
+            statements:
+              - effect: Allow
+                resources:
+                  - 'arn:aws:s3:::audios'
+                actions:
+                  - "s3:ListBucket"
+                  - "s3:GetBucketLocation"
+              - effect: Allow
+                resources:
+                  - 'arn:aws:s3:::audios/*'
+                actions:
+                  - "s3:GetObject"
+                  - "s3:PutObject"
         users:
           - accessKey: delta-daemon
             existingSecret: minio-delta-daemon
             existingSecretKey: secretKey
             policy: deltas-rw
+          - accessKey: pipeline
+            existingSecret: minio-pipeline
+            existingSecretKey: S3_SECRET_KEY
+            policy: audios-rw
         tls:
           enabled: false
   destination:
