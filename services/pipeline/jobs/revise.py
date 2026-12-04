@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""revise: the revised content per doc type.
+"""revise: applies the revision declared for the note's doc type.
 
-- ai-conversation: DELEGATED to the blackbox job; the conversation's black
-  box is its revision, and the box is a job (this script calls it directly).
-- voice notes under the configured duration: NO revision; revised stays
-  empty and abstract/embedding fall back to the original.
-- everything else: one chat pass with a light formatting prompt.
+The treatment lives in the cascade map (document_types.<type>.treatment):
+- box: the note's revision is its box; delegated to the blackbox job.
+- none: no revision; revised stays empty and abstract/embedding use the
+  original.
+- format: one chat pass fixing form (grammar, headers, bullets, clarity)
+  without adding or removing meaning.
 
-Single pass, no revision chunking in v1; texts beyond the configured input
-limit fail clearly.
+A duration skip may be declared (skip_if_duration_under): under that
+duration, no revision runs at all.
 """
 
 import json
@@ -34,20 +35,29 @@ def main() -> int:
     provider = payload.get("provider") or {}
     note_id = job.get("note_id")
 
-    doc_type = note.get("doc_type") or ""
-    attachment = note.get("attachment") or {}
-    duration = float(attachment.get("duration") or 0)
+    types = payload.get("document_types") or {}
+    doc_type = note.get("doc_type") or "plaintext"
+    treatment = (types.get(doc_type) or {}).get("treatment") or {}
+    revision = treatment.get("revision", "format")
 
-    if doc_type == "ai-conversation":
+    if revision == "box":
         code, box_result = blackbox.build(payload)
         print(json.dumps({"job_type": job.get("job_type"),
                           "note_id": note_id, "ok": code == 0,
                           "delegated": "blackbox", "blackbox": box_result}))
         return code
 
-    if duration and 0 < duration <= float(cfg.get("voice_max_secs", 1200)):
+    if revision == "none":
         print(json.dumps({"job_type": job.get("job_type"), "note_id": note_id,
-                          "ok": True, "skipped": "voice under the duration limit",
+                          "ok": True, "skipped": "no revision for this type"}))
+        return 0
+
+    skip_under = treatment.get("skip_if_duration_under")
+    duration = float((note.get("attachment") or {}).get("duration") or 0)
+    if skip_under and duration and 0 < duration <= float(skip_under):
+        print(json.dumps({"job_type": job.get("job_type"), "note_id": note_id,
+                          "ok": True,
+                          "skipped": f"duration under {skip_under}s",
                           "reason": "original + abstract only"}))
         return 0
 
@@ -72,7 +82,7 @@ def main() -> int:
         if not revised:
             raise _lib.Permanent("revision came back empty")
         _lib.es_update(es, note_id, {"revised": revised,
-                                     "updated_at": _lib.now_iso()})
+                                      "updated_at": _lib.now_iso()})
     except _lib.Permanent as exc:
         print(str(exc), file=sys.stderr)
         return 1

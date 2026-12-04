@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""metadata: fills metadata.ai_extracted (abstract plus the frozen index schema).
+"""metadata: fills the retrieval index of a note (abstract, keywords, language).
+
+Runs after the note's final text exists: the box for conversations, the
+revised when present, else the original. The references job owns
+references_count; this job never touches it.
 
 LLM job: the prompt comes from the cascade map (jobs.metadata.prompt). While
 it is null, the job fails permanently with a clear message instead of
-calling the LLM with a null prompt. The LLM produces the six descriptive
-fields; references_count is initialized to 0 here and set by the references
-job (both phase 2, parallel, different subfields of the same object).
+calling the LLM with a null prompt.
 """
 
 import json
@@ -17,14 +19,10 @@ SCHEMA = {
     "type": "object",
     "properties": {
         "abstract": {"type": "string"},
-        "document_type": {"type": "string"},
-        "domain": {"type": "string"},
-        "sub_domain": {"type": "string"},
         "keywords": {"type": "array", "items": {"type": "string"}},
         "language": {"type": "string"},
     },
-    "required": ["abstract", "document_type", "domain", "sub_domain",
-                 "keywords", "language"],
+    "required": ["abstract", "keywords", "language"],
     "additionalProperties": False,
 }
 
@@ -58,12 +56,8 @@ def main() -> int:
             "updated_at": _lib.now_iso(),
             "metadata": {"ai_extracted": {
                 "abstract": str(extracted.get("abstract", ""))[:6000],
-                "document_type": str(extracted.get("document_type", "")),
-                "domain": str(extracted.get("domain", "")),
-                "sub_domain": str(extracted.get("sub_domain", "")),
                 "keywords": [str(k) for k in extracted.get("keywords", [])][:30],
                 "language": str(extracted.get("language", "")),
-                "references_count": 0,
             }},
         })
     except _lib.Permanent as exc:

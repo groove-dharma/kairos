@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """doc_type: deterministic document type detection for a note.
 
-No LLM: a ladder of rules with decreasing confidence, catalog declared in
-the cascade map (jobs.doc_type.config). First match wins:
+No LLM: a ladder of rules with decreasing confidence over the document_types
+table of the cascade map. First match wins; within a rung, the first declared
+type wins:
  filename 1.0 > extension 0.9 > magic 0.7 > mime prefix 0.5 > default 0.1.
-Notes already carrying a doc_type skip this job upstream; the check here
-is the second gate. Writes doc_type plus a detection trace.
+Notes already carrying a doc_type skip this job upstream; the check here is
+the second gate. Writes doc_type plus a detection trace.
 """
 
 import json
@@ -14,35 +15,40 @@ import sys
 import _lib
 
 
-def detect(note: dict, cfg: dict) -> dict:
+def detect(note: dict, types: dict, default_type: str) -> dict:
     original = note.get("original") or ""
     attachment = note.get("attachment") or {}
     key = attachment.get("key") or ""
     name = key.rsplit("/", 1)[-1] if key else ""
     mime = attachment.get("mime") or ""
 
-    for pattern, dtype in (cfg.get("filename_patterns") or {}).items():
-        if name and _lib.like_matches(name, pattern):
-            return {"doc_type": dtype, "method": "filename",
-                    "confidence": 1.0, "matched": pattern}
+    for dtype, spec in types.items():
+        for pattern in (spec.get("filename_patterns") or []):
+            if name and _lib.like_matches(name, pattern):
+                return {"doc_type": dtype, "method": "filename",
+                        "confidence": 1.0, "matched": pattern}
 
     ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
-    if ext and ext in (cfg.get("extensions") or {}):
-        return {"doc_type": cfg["extensions"][ext], "method": "extension",
-                "confidence": 0.9, "matched": ext}
+    if ext:
+        for dtype, spec in types.items():
+            if ext in (spec.get("extensions") or []):
+                return {"doc_type": dtype, "method": "extension",
+                        "confidence": 0.9, "matched": ext}
 
     head = original[:500]
-    for dtype, patterns in (cfg.get("magic_patterns") or {}).items():
+    for dtype, spec in types.items():
+        patterns = spec.get("magic_patterns") or []
         if patterns and all(_lib.like_matches(head, p) for p in patterns):
             return {"doc_type": dtype, "method": "magic",
                     "confidence": 0.7, "matched": patterns}
 
-    for prefix, dtype in (cfg.get("mime_prefixes") or {}).items():
-        if mime.startswith(prefix):
-            return {"doc_type": dtype, "method": "mime",
-                    "confidence": 0.5, "matched": prefix}
+    for dtype, spec in types.items():
+        for prefix in (spec.get("mime_prefixes") or []):
+            if mime.startswith(prefix):
+                return {"doc_type": dtype, "method": "mime",
+                        "confidence": 0.5, "matched": prefix}
 
-    return {"doc_type": cfg.get("default") or "plaintext", "method": "default",
+    return {"doc_type": default_type, "method": "default",
             "confidence": 0.1, "matched": None}
 
 
@@ -56,6 +62,7 @@ def main() -> int:
     job = payload.get("job") or {}
     note = payload.get("note") or {}
     cfg = payload.get("config") or {}
+    types = payload.get("document_types") or {}
     es = payload.get("es") or {}
     note_id = job.get("note_id")
 
@@ -64,13 +71,12 @@ def main() -> int:
         return 1
 
     if note.get("doc_type"):
-        # Typed notes skip this job upstream; this is the second gate.
         print(json.dumps({"job_type": job.get("job_type"), "note_id": note_id,
                           "ok": True, "doc_type": note["doc_type"],
                           "detection_method": "already_set", "confidence": 1.0}))
         return 0
 
-    decision = detect(note, cfg)
+    decision = detect(note, types, cfg.get("default_type") or "plaintext")
     try:
         _lib.es_update(es, note_id, {
             "doc_type": decision["doc_type"],

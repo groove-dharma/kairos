@@ -3,18 +3,17 @@
 # config. Prompts live here, never hardcoded in scripts.
 #
 # CONTRACT: every script referenced here must exist in the deployed image.
-# A job whose script is missing fails closed with a visible launch error
-# (never silently). Declaring work beyond the deployed scripts is allowed:
-# it simply will not run until the image catches up.
+# A job whose script is missing fails closed with a visible launch error.
 #
 # Mounted into the pods by the chart as a ConfigMap; the deployment checksum
 # rolls the pods whenever this file changes. Changing a prompt or a threshold
 # is commit + sync: no image rebuild.
+#
+# Deriving jobs (metadata, title) run after the note's final text exists:
+# the box for conversations, the revision when present, else the original.
 
 version: 1
 
-# Entry job: queued by the API when a note is created without a doc_type.
-# If the note already carries a doc_type, the API queues the entry's followups directly.
 entry: doc_type
 
 provider:
@@ -32,6 +31,51 @@ notes_index: kairos-notes
 jobs_index: kairos-jobs
 chunks_index: kairos-chunks
 
+# One entry per document type: how it is detected (filename patterns, file
+# extensions, magic on the first 500 chars, mime prefixes) and what its
+# treatment is (revision: box | none | format, plus the duration skip).
+# Detection ladder, first match wins: filename 1.0 > extension 0.9 >
+# magic 0.7 > mime 0.5 > default 0.1. New types are born here.
+# The treatment may declare steps.not_include: pipeline steps this type
+# skips (default: none, the full chain); a skipped step's dependents run
+# in its place, so the chain never breaks.
+document_types:
+  ai-conversation:
+    magic_patterns: ['%"role":%', '%"content":%', '%"assistant":%', '%"user"%'] # ALL must match
+    treatment:
+      revision: box # the conversation's box IS its revision
+      steps:
+        not_include: []
+  voice-memo-semantic:
+    extensions: [aac, m4a, mp3, wav, ogg, flac]
+    mime_prefixes: ["audio/"]
+    treatment:
+      revision: format
+      skip_if_duration_under: 1200 # under 20 min: no revision at all
+      steps:
+        not_include: []
+  org-mode:
+    extensions: [org]
+    treatment:
+      revision: format
+      steps:
+        not_include: []
+  personal-memory:
+    treatment:
+      revision: format
+      steps:
+        not_include: []
+  journal:
+    treatment:
+      revision: format
+      steps:
+        not_include: []
+  plaintext:
+    treatment:
+      revision: format
+      steps:
+        not_include: []
+
 worker:
   concurrency: 3
   poll_secs: 2
@@ -43,51 +87,12 @@ jobs:
   doc_type:
     script: jobs/doc_type.py
     phase: 1
-    followups: [metadata, title, concepts, references]
+    followups: [concepts, references]
     model: null # deterministic detection ladder, no LLM
     timeout_secs: 60
     prompt: null
     config:
-      default: plaintext # confidence 0.1 when nothing matches
-      filename_patterns: {} # SQL-LIKE over the attachment filename (confidence 1.0)
-      extensions: # filename suffix -> type (confidence 0.9)
-        org: org-mode
-        aac: voice-memo-semantic
-        m4a: voice-memo-semantic
-        mp3: voice-memo-semantic
-        wav: voice-memo-semantic
-        ogg: voice-memo-semantic
-        flac: voice-memo-semantic
-      magic_patterns: # ALL patterns must match on original[:500] (confidence 0.7)
-        ai-conversation: ['%"role":%', '%"content":%', '%"assistant":%', '%"user"%']
-      mime_prefixes: # attachment mime prefix -> type (confidence 0.5)
-        audio/: voice-memo-semantic
-      # personal-memory and journal are set at creation time (no detection rule here)
-
-  metadata:
-    script: jobs/metadata.py
-    phase: 2
-    followups: []
-    model: chat
-    timeout_secs: 300
-    prompt: null # set the default here; the creating payload can override it
-    config:
-      max_chars: 8000 # preview window for the abstract pass
-      max_tokens: 2000 # counts reasoning: the model reasons before emitting
-      reasoning_effort: medium
-
-  title:
-    script: jobs/title.py
-    phase: 2
-    followups: []
-    model: chat
-    timeout_secs: 300
-    prompt: null # set the default here; the creating payload can override it
-    config:
-      max_chars: 8000
-      max_tokens: 500
-      title_max: 80
-      reasoning_effort: medium
+      default_type: plaintext # confidence 0.1 when nothing matches
 
   concepts:
     script: jobs/concepts.py
@@ -139,7 +144,8 @@ jobs:
       retry_under_target: true
       tag_max: 100
       entity_types: # GLiNER tier-0 labels; adjust against real detections
-        [person, organization, place, technology, tool, method, concept, event, academic_field]
+        [person, organization, place, technology, tool, method, concept,
+         event, academic_field]
       reasoning_effort: medium
 
   references:
@@ -152,7 +158,8 @@ jobs:
     config:
       max_chars: 20000
       entity_types: # labels GLiNER hunts for; adjust against real detections
-        [person, organization, place, book, technology, date, event, academic_field]
+        [person, organization, place, book, technology, date, event,
+         academic_field]
       threshold: null # null = the gliner server's default
 
   related_concepts:
@@ -176,7 +183,7 @@ jobs:
   revise:
     script: jobs/revise.py
     phase: 4
-    followups: [embed]
+    followups: [metadata, title, embed]
     model: chat
     timeout_secs: 600
     prompt: |
@@ -184,20 +191,20 @@ jobs:
       capitalization, headers, bullets and clarity. STRICT PROTOCOL:
       1. Do not add information that is not in the note.
       2. Do not add technique, opinions or tables.
-      3. Do not remove meaning; a one-line note should remain approximately
-      one line. 4. Keep the note's language. Return the full revised note as
+      3. Do not remove meaning; a short note should stay short.
+      4. Keep the note's language. Return the full revised note as
       JSON {"revised": "..."}.
     config:
-      voice_max_secs: 1200 # under 20 min: no revision; abstract and embedding use the original
       max_input_chars: 60000 # single pass in v1
       max_tokens: 6000 # long notes need a long output budget
       reasoning_effort: medium
-    # ai-conversations do not reach this prompt: revise delegates them to blackbox
+    # the revision each doc type gets is not here: it lives in
+    # document_types.<type>.treatment (box | none | format)
 
   blackbox:
     script: jobs/blackbox.py
     phase: 4
-    followups: [embed]
+    followups: [metadata, title, embed]
     model: chat
     timeout_secs: 600
     prompt: |
@@ -310,6 +317,58 @@ jobs:
       max_tokens: 32768 # a dense box is long; lower it if the endpoint rejects
       reasoning_effort: high # fidelity pass: reasoning buys selection quality
       call_timeout: 570 # inside the job timeout
+
+  metadata:
+    script: jobs/metadata.py
+    phase: 5
+    followups: []
+    model: chat
+    timeout_secs: 300
+    prompt: |
+      You extract the retrieval index of a personal note: the short block
+      that lets a future reader decide, without opening the note, what it
+      contains and whether it is worth retrieving.
+
+      Return JSON with exactly these three fields:
+      - "abstract": 2 to 5 dense sentences summarizing what the note
+      contains. Facts only, no opinion, no filler, no "this note is about".
+      State the content itself.
+      - "keywords": 5 to 10 short lowercase terms a reader would use to
+      find this note again. Single words or hyphenated compounds, no
+      phrases.
+      - "language": the language of the note as a two-letter code
+      (es, en, fr).
+
+      Rules: nothing invented; every field grounded in the note's content.
+      Write the abstract and the keywords in the language of the note.
+      Respond with the JSON object only.
+    config:
+      max_chars: 8000 # window over the note's final text
+      max_tokens: 2000 # counts reasoning: the model reasons before emitting
+      reasoning_effort: medium
+
+  title:
+    script: jobs/title.py
+    phase: 5
+    followups: []
+    model: chat
+    timeout_secs: 300
+    prompt: |
+      You write the title of a personal note. One line, at most 80
+      characters, in the language of the note.
+
+      The title names what the note IS, not what it mentions: a reader
+      scanning a list of titles should recognize this note among
+      hundreds. Descriptive and specific over clever; no clickbait, no
+      "Untitled", no dates unless the date is the subject, no trailing
+      period.
+
+      Return JSON {"title": "..."} only.
+    config:
+      max_chars: 8000
+      max_tokens: 500
+      title_max: 80
+      reasoning_effort: medium
 
   embed:
     script: jobs/embed.py

@@ -11,6 +11,39 @@ from runner import EXIT_SUCCESS, run_script
 log = logging.getLogger("worker")
 
 
+def _excluded_steps(config: dict, note: dict) -> set:
+    """Steps this note's doc type declares to skip (treatment.steps.not_include)."""
+    types = config.get("document_types") or {}
+    doc_type = note.get("doc_type") or ""
+    treatment = (types.get(doc_type) or {}).get("treatment") or {}
+    steps = treatment.get("steps") or {}
+    return set(steps.get("not_include") or [])
+
+
+def _expand_followups(config: dict, job_type: str, excluded: set) -> list:
+    """Followups to queue after job_type, with excluded steps skipped.
+
+    An excluded step is never queued; its own followups take its place,
+    recursively, so the chain never breaks past a skipped step. The filter
+    applies at queueing time: jobs already sitting in the queue run anyway.
+    """
+    out, queued, visited = [], set(), set()
+
+    def walk(job: str):
+        if job in visited:
+            return
+        visited.add(job)
+        for f in cfg.followups_of(config, job):
+            if f in excluded:
+                walk(f)
+            elif f not in queued:
+                queued.add(f)
+                out.append(f)
+
+    walk(job_type)
+    return out
+
+
 async def execute_job(es: PipelineES, config: dict, handle: dict):
     job_type = handle["job_type"]
     note_id = handle["note_id"]
@@ -28,6 +61,7 @@ async def execute_job(es: PipelineES, config: dict, handle: dict):
         "config": {**(job_cfg.get("config") or {}), **(handle.get("payload") or {})},
         "provider": {**cfg.provider_view(config), "model": cfg.resolve_model(config, job_type)},
         "es": cfg.es_view(config),
+        "document_types": config.get("document_types") or {},
     }
 
     outcome = await run_script(cfg.script_path(config, job_type), payload,
@@ -41,8 +75,14 @@ async def execute_job(es: PipelineES, config: dict, handle: dict):
                         job_type, note_id)
             return
         log.info("job %s done for note %s", job_type, note_id)
-        for followup in cfg.followups_of(config, job_type):
-            await es.enqueue(note_id, followup, cfg.get_job(config, followup).get("phase", 0))
+        excluded = _excluded_steps(config, note)
+        queued_followups = _expand_followups(config, job_type, excluded)
+        for f in cfg.followups_of(config, job_type):
+            if f not in queued_followups:
+                log.info("skipped step %s for note %s (not_include)", f, note_id)
+        for followup in queued_followups:
+            await es.enqueue(note_id, followup,
+                             cfg.get_job(config, followup).get("phase", 0))
             log.info("queued followup %s for note %s", followup, note_id)
     else:
         error = outcome["error"] or f"exit code {code}"
@@ -54,7 +94,7 @@ async def execute_job(es: PipelineES, config: dict, handle: dict):
 
 async def main():
     logging.basicConfig(level=logging.INFO,
-                        format="%(asctime)s %(levelname)s %(name)s %(message)s")
+                         format="%(asctime)s %(levelname)s %(name)s %(message)s")
     logging.getLogger("elastic_transport.transport").setLevel(logging.WARNING) # silence per-request INFO noise
     config = cfg.load_config()
     wcfg = config.get("worker") or {}
