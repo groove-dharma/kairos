@@ -55,6 +55,7 @@ async def execute_job(es: PipelineES, config: dict, handle: dict):
 async def main():
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    logging.getLogger("elastic_transport.transport").setLevel(logging.WARNING) # silence per-request INFO noise
     config = cfg.load_config()
     wcfg = config.get("worker") or {}
     es_view = cfg.es_view(config)

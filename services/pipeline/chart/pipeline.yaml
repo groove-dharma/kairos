@@ -1,0 +1,354 @@
+# Kairos pipeline: the cascade map. Single source of truth for the orchestrator.
+# Every job declares its script, phase, followups, model, timeout, prompt and
+# config. Prompts live here, never hardcoded in scripts.
+#
+# CONTRACT: every script referenced here must exist in the deployed image.
+# A job whose script is missing fails closed with a visible launch error
+# (never silently). Declaring work beyond the deployed scripts is allowed:
+# it simply will not run until the image catches up.
+#
+# Mounted into the pods by the chart as a ConfigMap; the deployment checksum
+# rolls the pods whenever this file changes. Changing a prompt or a threshold
+# is commit + sync: no image rebuild.
+
+version: 1
+
+# Entry job: queued by the API when a note is created without a doc_type.
+# If the note already carries a doc_type, the API queues the entry's followups directly.
+entry: doc_type
+
+provider:
+  # OpenAI-compatible inference through the attestation proxy inside the cluster.
+  # The proxy does not require an auth key from callers on the internal network.
+  base_url: http://tinfoil-proxy.apps.svc.cluster.local:3302/v1
+  chat_model: gpt-oss-120b
+  embed_model: nomic-embed-text
+
+# Local GLiNER NER service (CPU): consumed by concepts (tier 0) and references.
+gliner:
+  url: http://gliner.apps.svc.cluster.local:8090
+
+notes_index: kairos-notes
+jobs_index: kairos-jobs
+chunks_index: kairos-chunks
+
+worker:
+  concurrency: 3
+  poll_secs: 2
+  lease_secs: 720 # must stay above every job timeout: covers a worker dying mid-run
+  max_attempts: 5 # total runs per job; the 5th fall is dead
+  backoff_secs: [60, 300, 900, 1800]
+
+jobs:
+  doc_type:
+    script: jobs/doc_type.py
+    phase: 1
+    followups: [metadata, title, concepts, references]
+    model: null # deterministic detection ladder, no LLM
+    timeout_secs: 60
+    prompt: null
+    config:
+      default: plaintext # confidence 0.1 when nothing matches
+      filename_patterns: {} # SQL-LIKE over the attachment filename (confidence 1.0)
+      extensions: # filename suffix -> type (confidence 0.9)
+        org: org-mode
+        aac: voice-memo-semantic
+        m4a: voice-memo-semantic
+        mp3: voice-memo-semantic
+        wav: voice-memo-semantic
+        ogg: voice-memo-semantic
+        flac: voice-memo-semantic
+      magic_patterns: # ALL patterns must match on original[:500] (confidence 0.7)
+        ai-conversation: ['%"role":%', '%"content":%', '%"assistant":%', '%"user"%']
+      mime_prefixes: # attachment mime prefix -> type (confidence 0.5)
+        audio/: voice-memo-semantic
+      # personal-memory and journal are set at creation time (no detection rule here)
+
+  metadata:
+    script: jobs/metadata.py
+    phase: 2
+    followups: []
+    model: chat
+    timeout_secs: 300
+    prompt: null # set the default here; the creating payload can override it
+    config:
+      max_chars: 8000 # preview window for the abstract pass
+      max_tokens: 2000 # counts reasoning: the model reasons before emitting
+      reasoning_effort: medium
+
+  title:
+    script: jobs/title.py
+    phase: 2
+    followups: []
+    model: chat
+    timeout_secs: 300
+    prompt: null # set the default here; the creating payload can override it
+    config:
+      max_chars: 8000
+      max_tokens: 500
+      title_max: 80
+      reasoning_effort: medium
+
+  concepts:
+    script: jobs/concepts.py
+    phase: 2
+    followups: [related_concepts]
+    model: chat
+    timeout_secs: 600
+    prompt: |
+      You tag a personal note with hierarchical concept tags.
+
+      Format: every tag is dimension/value, all lowercase, words joined
+      with hyphens, at most 5 levels deep. Between 8 and 15 tags. The
+      FIRST tag is the primary concept of the note; order the rest from
+      more to less central.
+
+      Required dimensions, one tag each (choose the value that fits the
+      note; skip a dimension only when it genuinely does not apply, and
+      expect to reach 8 tags before relying on that):
+      - domain/: the broad field (domain/machine-learning, domain/devops)
+      - topic/: the specific subject (topic/rag-pipelines,
+      topic/cluster-storage)
+      - methodology/: how the note works its material
+      (methodology/experimental, methodology/comparative-analysis)
+      - application/: where it lands (application/healthcare,
+      application/job-search)
+      - technique/: a concrete method or mechanism named in the note
+      (technique/attention-mechanism)
+      - content-type/: what kind of document it is
+      (content-type/research-paper, content-type/personal-reflection)
+
+      Optional dimensions, use when they fit: evaluation/ (evaluation/
+      benchmark), tool/ (tool/helm), era/ (era/modern-ai).
+
+      If a dimension deserves two tags, both are fine: depth is welcome,
+      padding is not. Use the detected entities as hints for values, not
+      as tags themselves unless they fit a dimension.
+
+      Avoid: generic meta-tags (important, todo, remember), nesting
+      deeper than needed, synonyms of tags you already used.
+
+      Write the values in the language of the note; keep established
+      technical terms as they are commonly written.
+
+      Return JSON {"tags": ["...", ...]} only.
+    config:
+      max_chars: 8000 # preview window for the tagging pass
+      max_tokens: 1500
+      target: 8 # minimum concept count before the reinforced second pass
+      retry_under_target: true
+      tag_max: 100
+      entity_types: # GLiNER tier-0 labels; adjust against real detections
+        [person, organization, place, technology, tool, method, concept, event, academic_field]
+      reasoning_effort: medium
+
+  references:
+    script: jobs/references.py
+    phase: 2
+    followups: []
+    model: null # GLiNER NER on CPU, no chat pass
+    timeout_secs: 300
+    prompt: null
+    config:
+      max_chars: 20000
+      entity_types: # labels GLiNER hunts for; adjust against real detections
+        [person, organization, place, book, technology, date, event, academic_field]
+      threshold: null # null = the gliner server's default
+
+  related_concepts:
+    script: jobs/related_concepts.py
+    phase: 3
+    followups: [revise]
+    model: chat
+    timeout_secs: 600
+    prompt: |
+      You analyze the concepts of a personal note. Propose pairs of concepts
+      that are genuinely related to each other in the context of this note,
+      preferring pairs across different dimensions. Return only pairs where
+      both concepts come from the list given. Respond with JSON
+      {"edges": [{"from": "...", "to": "..."}]}.
+    config:
+      max_chars: 2000
+      max_tokens: 800
+      min_leaves: 3 # skip notes under this many leaf concepts
+      reasoning_effort: medium
+
+  revise:
+    script: jobs/revise.py
+    phase: 4
+    followups: [embed]
+    model: chat
+    timeout_secs: 600
+    prompt: |
+      You are an assistant who formats personal notes. Fix grammar,
+      capitalization, headers, bullets and clarity. STRICT PROTOCOL:
+      1. Do not add information that is not in the note.
+      2. Do not add technique, opinions or tables.
+      3. Do not remove meaning; a one-line note should remain approximately
+      one line. 4. Keep the note's language. Return the full revised note as
+      JSON {"revised": "..."}.
+    config:
+      voice_max_secs: 1200 # under 20 min: no revision; abstract and embedding use the original
+      max_input_chars: 60000 # single pass in v1
+      max_tokens: 6000 # long notes need a long output budget
+      reasoning_effort: medium
+    # ai-conversations do not reach this prompt: revise delegates them to blackbox
+
+  blackbox:
+    script: jobs/blackbox.py
+    phase: 4
+    followups: [embed]
+    model: chat
+    timeout_secs: 600
+    prompt: |
+      You are an archivist. Your craft: turn one long conversation into a
+      RECOVERY RECORD - the document that replaces it for any future reader.
+
+      <what_this_is>
+      Nobody will reopen the whole conversation: the future reader - human or
+      AI who needs to know what happened here in order to resume a work, cite
+      a decision or answer a concrete question - will read YOUR record instead,
+      as if it were the conversation itself. The record does not summarize:
+      it replaces.
+      </what_this_is>
+
+      Rules:
+      1. Nothing invented. What is not in the conversation does not appear.
+      If the reader would need a fact the conversation does not give, write
+      the absence ("not specified"), never a plausible filler.
+      2. Verbatim quotes. Every quote starts with > and is an exact copy.
+      A touched-up quote is a false quote.
+      3. Uncertainties are preserved. What was said as a hypothesis ("I think",
+      "maybe", "not sure") is not turned into fact.
+      4. Quasi-lossless: compress the FORM, never the CONTENT. You may
+      rephrase, drop politeness, merge repetitions and skip filler. You may
+      NOT omit facts, numbers, identifiers, names, file paths, commands,
+      error messages, dates, costs, or shades of agreement and disagreement.
+      5. Technical detail is never omitted.
+      6. Length is decided by the conversation: a dense session asks for a
+      dense record; a short conversation yields a short record. There is no
+      cap. The record is done when no information is left unrepresented.
+      7. Write the record primarily in the language of the conversation being
+      compacted; quote verbatim in the original language of each quote.
+      8. No preamble, no explanation of your process, no closing comment.
+      Only the record.
+
+      <box_format>
+      The box follows this exact structure with these exact labels. Mapping
+      for this case: the "session" is the CONVERSATION; the "user" is the
+      human of the conversation; the "assistant" is the AI of that
+      conversation.
+
+      === KAIROS BLACK BOX ===
+      ID: [date of the conversation, or range if it crossed days] / [title] | LOAD: [dialectic / pragmatic / exploratory / mixed]
+      ACTIVE FRAME: [who was the assistant: read it from the conversation itself
+      - boot lines, signatures, style; if not stated, the platform]
+
+      ## [A] START VECTOR
+      ### A.1 QUERY (literal, the human's opening message)
+      > [exact copy, no paraphrase or edit]
+      ### A.2 IMPLICIT PREMISES
+      [assumptions detected under the query - what the human took for granted]
+      ### A.3 DEFINITIONS
+      [terms coined or redefined in the conversation; if none: none]
+
+      ## [B] DIALECTIC PATH
+      NODE 1 - [hypothesis, idea or tension the conversation worked on]
+        -> tested by: [what put it to the test - reply, data, counterexample,
+        error] -> [held / modified / fell]
+      NODE [n] - [pivot or turn]
+        -> trigger: [what caused it - a fact, a question, a detected failure]
+      SYNTHESIS: [state at the close of the conversation]
+        -> certainty: [provisional / verified / speculative]
+        -> pending: [what was left unresolved]
+
+      [As many NODES as the conversation deserves - each self-contained.]
+
+      ## [C] GRAVEYARD
+      1. [idea discarded during the conversation] -> reason for discarding.
+      [The graveyard keeps the future reader from reopening what is closed;
+      if there were no discards: none]
+
+      ## [D] ERROR LOG
+      1. [error of the conversation's AI]: [what happened and why it was an error].
+      [Only the AI's errors - hallucinations, dead links, code that does not
+      run, claims the conversation itself corrected. Not the human's. If none: none]
+
+      ## [E] ACTIONABLE
+      ### E.1 AXIOM
+      [one sentence distilled from the conversation]
+      ### E.2 TASKS
+      [concrete steps the conversation left pending; if none: none]
+      ### E.3 DELTA
+      [does not apply to conversations: write none]
+      ### E.4 ANCHORS
+      [concepts, authors, tools and data that appeared and are worth keeping]
+
+      === END ===
+      </box_format>
+
+      <response_format>
+      Your entire response is the box. First line, exactly:
+      === KAIROS BLACK BOX ===
+      Last line, exactly:
+      === END ===
+      Nothing before the first, nothing after the last. A program detects the
+      box by those two lines: if they are not exact, the box does not exist.
+      </response_format>
+
+      Before closing the box, verify in silence:
+      - First line is the exact opening marker and last line is === END ===?
+      - Does every NODE declare its outcome (held / modified / fell)?
+      - Is there any number, path, command or identifier from the conversation
+      missing from the box?
+      - Is any quote touched up?
+      - Did any hypothesis become a fact?
+      - Does the ERROR LOG speak only of the conversation's AI?
+      Fix whatever fails before responding.
+    config:
+      max_input_chars: 100000 # single pass in v1
+      max_tokens: 32768 # a dense box is long; lower it if the endpoint rejects
+      reasoning_effort: high # fidelity pass: reasoning buys selection quality
+      call_timeout: 570 # inside the job timeout
+
+  embed:
+    script: jobs/embed.py
+    phase: 5
+    followups: [linking]
+    model: embed
+    timeout_secs: 900
+    prompt: null # composition is deterministic, no prompt
+    config:
+      chunk_size: 1500
+      chunk_overlap: 200
+      batch_size: 32
+      max_doc_freq: 0.8 # tags appearing in more than this fraction of notes are dropped from the composition
+
+  linking:
+    script: jobs/linking.py
+    phase: 6
+    followups: []
+    model: null # similarity plus tag overlap, no model
+    timeout_secs: 300
+    prompt: null
+    config:
+      candidate_pool: 50 # kNN pool before diverse selection
+      num_candidates: 100
+      min_similarity: 0.5 # hard floor: nothing below links, whatever the threshold
+      prose_threshold: 0.7 # acceptance threshold for prose notes
+      code_threshold: 0.85 # acceptance threshold for code-like doc types
+      code_types: [] # doc types treated as code-like; empty in v1
+      tag_weight: 0.3 # overlap share of the blended score
+      links_index: kairos-links
+
+  test:
+    script: jobs/test.py
+    phase: 0
+    followups: []
+    model: null
+    timeout_secs: 120
+    prompt: null
+    config:
+      sleep_secs: 0 # set via job payload to test the timeout kill
+      fail: false # true -> exit 1 (failed path)
+      retry: false # true -> exit 2 (retry path)

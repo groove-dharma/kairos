@@ -16,6 +16,9 @@ spec:
       labels:
         app: pipeline
         component: worker
+      annotations:
+        # Rolls the pod whenever the cascade map changes.
+        checksum/config: {{ .Files.Get "pipeline.yaml" | sha256sum }}
     spec:
       containers:
         - name: worker
@@ -32,3 +35,11 @@ spec:
             limits:
               cpu: "1"
               memory: 1Gi
+          volumeMounts:
+            - name: pipeline-config
+              mountPath: /app/pipeline.yaml
+              subPath: pipeline.yaml
+      volumes:
+        - name: pipeline-config
+          configMap:
+            name: pipeline-config

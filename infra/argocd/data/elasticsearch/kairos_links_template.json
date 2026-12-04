@@ -1,0 +1,22 @@
+{
+  "index_patterns": ["kairos-links*"],
+  "priority": 200,
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0
+    },
+    "mappings": {
+      "dynamic": "strict",
+      "properties": {
+        "from_note_id": { "type": "keyword" },
+        "to_note_id": { "type": "keyword" },
+        "sim": { "type": "float" },
+        "overlap": { "type": "float" },
+        "score": { "type": "float" },
+        "method": { "type": "keyword" },
+        "created_at": { "type": "date" }
+      }
+    }
+  }
+}
