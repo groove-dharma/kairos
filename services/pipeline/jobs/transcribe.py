@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """transcribe: audio attachment to text, written as the note's original.
 
-Replicates the absorbed STT proxy as a job: ffprobe for duration and format,
-convert only formats the transcription endpoint does not accept, pick the
-model by duration (primary under the threshold, fallback above or on
-refusal), one SDK call, plain text back. No response_format: the endpoint
-rejects it. Long audios (at or above the threshold) fail closed until the
-chunk job exists.
+Downloads the attachment from MinIO, measures with ffprobe, converts only
+formats the transcription endpoint does not accept, picks the model by
+duration (primary under the threshold, fallback above or on refusal) and
+sends one multipart request to the attestation proxy: the proxy is the
+single door to Tinfoil for chat, embeddings and audio alike. Long audios
+(at or above the threshold) fail closed until the chunk job exists.
 """
 
 import asyncio
@@ -44,11 +44,26 @@ def _convert_mp3(src, dst):
         capture_output=True, text=True, timeout=300).returncode == 0
 
 
-def _sdk_call(client, path, name, content_type, model):
+def _http_call(base_url, path, name, content_type, model, timeout):
+    """One multipart POST to the proxy's /audio/transcriptions."""
+    import aiohttp
+
     async def call():
         with open(path, "rb") as f:
-            return await client.audio.transcriptions.create(
-                file=(name, f, content_type), model=model)
+            content = f.read()
+        data = aiohttp.FormData()
+        data.add_field("file", content, filename=name, content_type=content_type)
+        data.add_field("model", model)
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                f"{base_url}/audio/transcriptions", data=data,
+                timeout=aiohttp.ClientTimeout(total=timeout),
+            ) as resp:
+                body = await resp.json(content_type=None)
+                if resp.status != 200:
+                    raise RuntimeError(f"proxy answered {resp.status}: {body}")
+                return body
+
     return asyncio.run(call())
 
 
@@ -57,11 +72,14 @@ def main() -> int:
     job = payload.get("job") or {}
     note = payload.get("note") or {}
     cfg = payload.get("config") or {}
+    provider = payload.get("provider") or {}
     es = payload.get("es") or {}
     note_id = job.get("note_id")
 
-    if not os.environ.get("TINFOIL_API_KEY"):
-        print("TINFOIL_API_KEY not set for the worker pod", file=sys.stderr)
+    base_url = (provider.get("base_url") or "").rstrip("/")
+    if not base_url:
+        print("no provider base_url in the job payload; check pipeline.yaml",
+              file=sys.stderr)
         return 1
 
     attachment = note.get("attachment") or {}
@@ -73,17 +91,13 @@ def main() -> int:
 
     try:
         import minio
-        import tinfoil
         endpoint = os.environ.get(
             "S3_ENDPOINT", "http://minio.data.svc.cluster.local:9000"
         ).replace("http://", "").replace("https://", "")
         mc = minio.Minio(endpoint,
-                          access_key=os.environ["S3_ACCESS_KEY"],
-                          secret_key=os.environ["S3_SECRET_KEY"],
-                          secure=False)
-        client = tinfoil.AsyncTinfoilAI(
-            api_key=os.environ["TINFOIL_API_KEY"],
-            timeout=float(cfg.get("request_timeout", 60)))
+                         access_key=os.environ["S3_ACCESS_KEY"],
+                         secret_key=os.environ["S3_SECRET_KEY"],
+                         secure=False)
 
         with tempfile.TemporaryDirectory() as tmp:
             suffix = os.path.splitext(key)[1] or ".m4a"
@@ -107,20 +121,20 @@ def main() -> int:
                       "long-audio chunking is not built yet", file=sys.stderr)
                 return 1
 
+            timeout = float(cfg.get("request_timeout", 60))
             primary = cfg.get("primary_model", "voxtral-small-24b")
             fallback = cfg.get("fallback_model", "whisper-large-v3-turbo")
             model = primary if (duration or 0) < threshold else fallback
             try:
-                resp = _sdk_call(client, forward, name, content_type, model)
+                resp = _http_call(base_url, forward, name, content_type, model, timeout)
             except Exception as exc:
                 if model == primary:
-                    print(f"primary refused ({exc}); falling back",
-                          file=sys.stderr)
+                    print(f"primary refused ({exc}); falling back", file=sys.stderr)
                     model = fallback
-                    resp = _sdk_call(client, forward, name, content_type, model)
+                    resp = _http_call(base_url, forward, name, content_type, model, timeout)
                 else:
                     raise
-            text = (getattr(resp, "text", "") or "").strip()
+            text = ((resp.get("text") or "")).strip()
             if not text:
                 raise _lib.Permanent("transcription came back empty")
 
