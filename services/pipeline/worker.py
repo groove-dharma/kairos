@@ -58,14 +58,19 @@ async def execute_job(es: PipelineES, config: dict, handle: dict):
     payload = {
         "job": {k: v for k, v in handle.items() if k not in ("seq", "term")},
         "note": note,
-        "config": {**(job_cfg.get("config") or {}), **(handle.get("payload") or {})},
+        # The job's prompt travels inside config: every LLM script reads
+        # cfg["prompt"] (jobs.<name>.prompt in the cascade map). The job
+        # payload still wins the merge, per the runner contract.
+        "config": {**(job_cfg.get("config") or {}),
+                    "prompt": job_cfg.get("prompt"),
+                    **(handle.get("payload") or {})},
         "provider": {**cfg.provider_view(config), "model": cfg.resolve_model(config, job_type)},
         "es": cfg.es_view(config),
         "document_types": config.get("document_types") or {},
     }
 
     outcome = await run_script(cfg.script_path(config, job_type), payload,
-                               cfg.timeout_of(config, job_type))
+                              cfg.timeout_of(config, job_type))
     code = outcome["exit_code"]
 
     if code == EXIT_SUCCESS:
@@ -94,7 +99,7 @@ async def execute_job(es: PipelineES, config: dict, handle: dict):
 
 async def main():
     logging.basicConfig(level=logging.INFO,
-                         format="%(asctime)s %(levelname)s %(name)s %(message)s")
+                        format="%(asctime)s %(levelname)s %(name)s %(message)s")
     logging.getLogger("elastic_transport.transport").setLevel(logging.WARNING) # silence per-request INFO noise
     config = cfg.load_config()
     wcfg = config.get("worker") or {}
@@ -137,7 +142,7 @@ async def main():
                     active.add(asyncio.create_task(execute_job(es, config, handle)))
                     claimed += 1
                 if claimed == 0:
-                    break  # queue drained; nothing to do this cycle
+                    break # queue drained; nothing to do this cycle
 
             await asyncio.sleep(poll_secs)
     finally:
