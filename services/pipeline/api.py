@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from starlette.datastructures import UploadFile as RawUploadFile
 from pydantic import BaseModel, ConfigDict, Field
 
 import pipeline_config as cfg
@@ -186,7 +187,7 @@ async def _create_audio_note(request: Request) -> dict:
     before transcribe can ever read it: the two-step race is gone by design."""
     form = await request.form()
     upload = form.get("file")
-    if not isinstance(upload, UploadFile):
+    if not isinstance(upload, RawUploadFile):
         raise HTTPException(status_code=400,
                             detail="multipart note requires a 'file' field")
     data = await upload.read()
