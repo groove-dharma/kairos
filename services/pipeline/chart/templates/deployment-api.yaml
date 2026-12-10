@@ -21,48 +21,54 @@ spec:
         checksum/config: {{ .Files.Get "pipeline.yaml" | sha256sum }}
     spec:
       containers:
-        - name: api
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
-          command: ["uvicorn", "api:app", "--host", "0.0.0.0", "--port", "8000"]
-          env:
-            - name: ES_URL
-              value: {{ .Values.es.url | quote }}
-            - name: S3_ENDPOINT
-              value: "http://minio.data.svc.cluster.local:9000"
-            - name: S3_ACCESS_KEY
-              value: pipeline
-            - name: S3_SECRET_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: minio-pipeline
-                  key: S3_SECRET_KEY
-          ports:
-            - containerPort: 8000
-          readinessProbe:
-            httpGet:
-              path: /health
-              port: 8000
-            initialDelaySeconds: 5
-            periodSeconds: 10
-          livenessProbe:
-            httpGet:
-              path: /health
-              port: 8000
-            initialDelaySeconds: 15
-            periodSeconds: 30
-          resources:
-            requests:
-              cpu: 100m
-              memory: 128Mi
-            limits:
-              cpu: 500m
-              memory: 512Mi
-          volumeMounts:
-            - name: pipeline-config
-              mountPath: /app/pipeline.yaml
-              subPath: pipeline.yaml
-      volumes:
+      - name: api
+        image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
+        command: ["uvicorn", "api:app", "--host", "0.0.0.0", "--port", "8000"]
+        env:
+        - name: ES_URL
+          value: {{ .Values.es.url | quote }}
+        # The chart's appVersion: the pipeline's single version number.
+        # Bumping it changes this spec, so the sync rolls the pod.
+        - name: PIPELINE_VERSION
+          value: {{ .Chart.AppVersion | quote }}
+        # MinIO: the access key is a username (not a secret); the secret key
+        # lives in the namespace secret (same pattern as the worker).
+        - name: S3_ENDPOINT
+          value: "http://minio.data.svc.cluster.local:9000"
+        - name: S3_ACCESS_KEY
+          value: "pipeline"
+        - name: S3_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: minio-pipeline
+              key: S3_SECRET_KEY
+        ports:
+        - containerPort: 8000
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 5
+          period: 10
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 15
+          period: 30
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        volumeMounts:
         - name: pipeline-config
-          configMap:
-            name: pipeline-config
+          mountPath: /app/pipeline.yaml
+          subPath: pipeline.yaml
+      volumes:
+      - name: pipeline-config
+        configMap:
+          name: pipeline-config

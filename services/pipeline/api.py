@@ -38,7 +38,17 @@ async def lifespan(app: FastAPI):
     await es.close()
 
 
-app = FastAPI(title="kairos pipeline", version="0.1.0", lifespan=lifespan)
+APP_VERSION = os.environ.get("PIPELINE_VERSION")  # the chart's appVersion, injected by the deployment; bumping it rolls the pods
+
+app = FastAPI(title="kairos pipeline", version=APP_VERSION or "dev", lifespan=lifespan)
+
+
+@app.get("/health")
+async def health():
+    body = {"status": "ok"}
+    if APP_VERSION:
+        body["app_version"] = APP_VERSION
+    return body
 
 
 class NoteCreate(BaseModel):
@@ -134,11 +144,6 @@ def _initial_queue(doc_type: str) -> list[str]:
 
     walk(entry)
     return out
-
-
-@app.get("/health")
-async def health():
-    return {"status": "ok"}
 
 
 async def _create_note(body: NoteCreate) -> dict:

@@ -28,6 +28,9 @@ spec:
         env:
         - name: ES_URL
           value: {{ .Values.es.url | quote }}
+        # The chart's appVersion, same as the api: one number, one source.
+        - name: PIPELINE_VERSION
+          value: {{ .Chart.AppVersion | quote }}
         # MinIO: the access key is a username, not a secret; the secret key
         # lives in the namespace secret (same pattern as the api deployment).
         - name: S3_ENDPOINT
