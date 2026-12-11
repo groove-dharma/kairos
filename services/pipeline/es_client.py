@@ -7,17 +7,20 @@ Claim protocol (the race-free heart):
   re-enqueued this job mid-run".
 - complete/fail: update with if_seq_no from OUR claim. 409 = stale result.
 - reap: running jobs whose lease expired go back to the retry queue.
-- indexes are born lazily from the templates on first write; before that,
-  every board query reads as empty, never as a crash.
+- startup checkup (ensure_indices): every work index is materialized before
+  the first board read or write; a missing work index is infrastructure to
+  build, never an absence to read as empty.
 - a transient unavailable ES (shard birth window, overload) reads as
   "retry next cycle", never as a worker death: killing the pod cures
   nothing on the ES side.
 """
 
+import asyncio
 import os
 from datetime import datetime, timedelta, timezone
 
-from elasticsearch import AsyncElasticsearch, ApiError, ConflictError, NotFoundError
+from elasticsearch import (AsyncElasticsearch, ApiError, ConnectionError,
+                           ConflictError, NotFoundError)
 
 DEFAULT_ES_URL = "http://kairos-master.data.svc.cluster.local:9200"
 
@@ -41,15 +44,57 @@ class PipelineES:
         self.max_attempts = max_attempts
 
     async def _search(self, **kwargs):
-        """Search that reads empty when the index is missing or ES is briefly unavailable."""
+        """Search that reads empty while ES is briefly unavailable (502/503/504).
+
+        A missing index is NOT tolerated: the startup checkup materializes
+        the work indexes, so a 404 after boot is a real bug and surfaces
+        as a retryable error with the code visible.
+        """
         try:
             return await self.es.search(**kwargs)
         except NotFoundError:
-            return None
+            raise
         except ApiError as exc:
             if getattr(exc, "status_code", None) in (502, 503, 504):
-                return None  # shard birth window or overload: retry next cycle
+                return None # shard birth window or overload: retry next cycle
             raise
+
+    async def ensure_indices(self, names, wait_secs=5.0, attempts=36) -> int:
+        """Startup checkup: materialize every missing work index. Returns how
+        many it created.
+
+        The index templates install settings and mappings on creation, so an
+        index born here is identical to one born from the first document.
+        Cold start: retries while ES is briefly unreachable, then raises
+        (loud, never silent). A 400 on create means another pod's checkup
+        won the race: already created, not an error.
+        """
+        created = 0
+        for name in names:
+            for _ in range(attempts):
+                try:
+                    exists = await self.es.indices.exists(index=name)
+                    break
+                except (ConnectionError, ApiError) as exc:
+                    transient = not isinstance(exc, ApiError) or \
+                        getattr(exc, "status_code", None) in (502, 503, 504)
+                    if not transient:
+                        raise
+                    await asyncio.sleep(wait_secs)
+            else:
+                raise RuntimeError(
+                    f"index checkup: ES unreachable after {attempts} attempts "
+                    f"while checking '{name}'")
+            if exists:
+                continue
+            try:
+                await self.es.indices.create(index=name)
+                created += 1
+            except ApiError as exc:
+                if getattr(exc, "status_code", None) != 400:
+                    raise
+                # lost the race with the other pod's checkup: already created
+        return created
 
     # ---- notes -----------------------------------------------------------
 
@@ -62,11 +107,11 @@ class PipelineES:
             return res["_source"]
         except NotFoundError:
             return None
-    
+
     async def update_note(self, note_id, doc):
         """Partial update with merge retries (parallel writers on one note)."""
         await self.es.update(index=self.notes_index, id=note_id,
-                             doc=doc, retry_on_conflict=3)
+                              doc=doc, retry_on_conflict=3)
 
     # ---- jobs ------------------------------------------------------------
 
@@ -122,9 +167,10 @@ class PipelineES:
         }
         try:
             res = await self.es.update(index=self.jobs_index, id=job_id, doc=doc,
-                                       if_seq_no=seq, if_primary_term=term, retry_on_conflict=0)
+                                       if_seq_no=seq, if_primary_term=term,
+                                       retry_on_conflict=0)
         except ConflictError:
-            return None  # another worker claimed it first
+            return None # another worker claimed it first
         return {"id": job_id, "seq": res["_seq_no"], "term": res["_primary_term"],
                 **job, **doc}
 
@@ -140,7 +186,7 @@ class PipelineES:
                                  retry_on_conflict=0)
             return True
         except ConflictError:
-            return False  # re-enqueued mid-run: our result is stale, discard
+            return False # re-enqueued mid-run: our result is stale, discard
 
     async def fail(self, handle, error, attempts) -> bool:
         """Schedule a retry or bury the job. Returns True when it went dead."""
@@ -179,7 +225,7 @@ class PipelineES:
         for hit in res["hits"]["hits"]:
             job, seq, term = await self.get_job(hit["_id"])
             if job is None or job["status"] != "running":
-                continue  # moved between search and get
+                continue # moved between search and get
             handle = {"id": hit["_id"], "seq": seq, "term": term}
             await self.fail(handle, "lease expired (worker died mid-run)",
                             int(job.get("attempts", 0)))

@@ -30,6 +30,7 @@ gliner:
 notes_index: kairos-notes
 jobs_index: kairos-jobs
 chunks_index: kairos-chunks
+links_index: kairos-links # note-to-note links, written by the linking job
 
 # One entry per document type: how it is detected (filename patterns, file
 # extensions, magic on the first 500 chars, mime prefixes) and what its
@@ -107,7 +108,7 @@ jobs:
       duration_threshold: 1800 # at or above: chunking (not built yet) fails closed
       request_timeout: 60 # per SDK call
       bucket: audios
-      
+
   concepts:
     script: jobs/concepts.py
     phase: 2
@@ -127,15 +128,15 @@ jobs:
       expect to reach 8 tags before relying on that):
       - domain/: the broad field (domain/machine-learning, domain/devops)
       - topic/: the specific subject (topic/rag-pipelines,
-      topic/cluster-storage)
+        topic/cluster-storage)
       - methodology/: how the note works its material
-      (methodology/experimental, methodology/comparative-analysis)
+        (methodology/experimental, methodology/comparative-analysis)
       - application/: where it lands (application/healthcare,
-      application/job-search)
+        application/job-search)
       - technique/: a concrete method or mechanism named in the note
-      (technique/attention-mechanism)
+        (technique/attention-mechanism)
       - content-type/: what kind of document it is
-      (content-type/research-paper, content-type/personal-reflection)
+        (content-type/research-paper, content-type/personal-reflection)
 
       Optional dimensions, use when they fit: evaluation/ (evaluation/
       benchmark), tool/ (tool/helm), era/ (era/modern-ai).
@@ -159,7 +160,7 @@ jobs:
       tag_max: 100
       entity_types: # GLiNER tier-0 labels; adjust against real detections
         [person, organization, place, technology, tool, method, concept,
-         event, academic_field]
+        event, academic_field]
       reasoning_effort: medium
 
   references:
@@ -173,7 +174,7 @@ jobs:
       max_chars: 20000
       entity_types: # labels GLiNER hunts for; adjust against real detections
         [person, organization, place, book, technology, date, event,
-         academic_field]
+        academic_field]
       threshold: null # null = the gliner server's default
 
   related_concepts:
@@ -212,8 +213,8 @@ jobs:
       max_input_chars: 60000 # single pass in v1
       max_tokens: 6000 # long notes need a long output budget
       reasoning_effort: medium
-    # the revision each doc type gets is not here: it lives in
-    # document_types.<type>.treatment (box | none | format)
+      # the revision each doc type gets is not here: it lives in
+      # document_types..treatment (box | none | format)
 
   blackbox:
     script: jobs/blackbox.py
@@ -235,24 +236,24 @@ jobs:
 
       Rules:
       1. Nothing invented. What is not in the conversation does not appear.
-      If the reader would need a fact the conversation does not give, write
-      the absence ("not specified"), never a plausible filler.
+         If the reader would need a fact the conversation does not give, write
+         the absence ("not specified"), never a plausible filler.
       2. Verbatim quotes. Every quote starts with > and is an exact copy.
-      A touched-up quote is a false quote.
+         A touched-up quote is a false quote.
       3. Uncertainties are preserved. What was said as a hypothesis ("I think",
-      "maybe", "not sure") is not turned into fact.
+         "maybe", "not sure") is not turned into fact.
       4. Quasi-lossless: compress the FORM, never the CONTENT. You may
-      rephrase, drop politeness, merge repetitions and skip filler. You may
-      NOT omit facts, numbers, identifiers, names, file paths, commands,
-      error messages, dates, costs, or shades of agreement and disagreement.
+         rephrase, drop politeness, merge repetitions and skip filler. You may
+         NOT omit facts, numbers, identifiers, names, file paths, commands,
+         error messages, dates, costs, or shades of agreement and disagreement.
       5. Technical detail is never omitted.
       6. Length is decided by the conversation: a dense session asks for a
-      dense record; a short conversation yields a short record. There is no
-      cap. The record is done when no information is left unrepresented.
+         dense record; a short conversation yields a short record. There is no
+         cap. The record is done when no information is left unrepresented.
       7. Write the record primarily in the language of the conversation being
-      compacted; quote verbatim in the original language of each quote.
+         compacted; quote verbatim in the original language of each quote.
       8. No preamble, no explanation of your process, no closing comment.
-      Only the record.
+         Only the record.
 
       <box_format>
       The box follows this exact structure with these exact labels. Mapping
@@ -275,13 +276,13 @@ jobs:
 
       ## [B] DIALECTIC PATH
       NODE 1 - [hypothesis, idea or tension the conversation worked on]
-        -> tested by: [what put it to the test - reply, data, counterexample,
-        error] -> [held / modified / fell]
+      -> tested by: [what put it to the test - reply, data, counterexample,
+      error] -> [held / modified / fell]
       NODE [n] - [pivot or turn]
-        -> trigger: [what caused it - a fact, a question, a detected failure]
+      -> trigger: [what caused it - a fact, a question, a detected failure]
       SYNTHESIS: [state at the close of the conversation]
-        -> certainty: [provisional / verified / speculative]
-        -> pending: [what was left unresolved]
+      -> certainty: [provisional / verified / speculative]
+      -> pending: [what was left unresolved]
 
       [As many NODES as the conversation deserves - each self-contained.]
 
@@ -345,13 +346,13 @@ jobs:
 
       Return JSON with exactly these three fields:
       - "abstract": 2 to 5 dense sentences summarizing what the note
-      contains. Facts only, no opinion, no filler, no "this note is about".
-      State the content itself.
+        contains. Facts only, no opinion, no filler, no "this note is about".
+        State the content itself.
       - "keywords": 5 to 10 short lowercase terms a reader would use to
-      find this note again. Single words or hyphenated compounds, no
-      phrases.
+        find this note again. Single words or hyphenated compounds, no
+        phrases.
       - "language": the language of the note as a two-letter code
-      (es, en, fr).
+        (es, en, fr).
 
       Rules: nothing invented; every field grounded in the note's content.
       Write the abstract and the keywords in the language of the note.
@@ -412,7 +413,6 @@ jobs:
       code_threshold: 0.85 # acceptance threshold for code-like doc types
       code_types: [] # doc types treated as code-like; empty in v1
       tag_weight: 0.3 # overlap share of the blended score
-      links_index: kairos-links
 
   test:
     script: jobs/test.py

@@ -3,4 +3,4 @@ name: pipeline
 description: "Kairos pipeline: note API plus the cascade job worker"
 type: application
 version: 0.1.0
-appVersion: "0.2.1"
+appVersion: "0.3.0"

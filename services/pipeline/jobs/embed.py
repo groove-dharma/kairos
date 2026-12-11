@@ -2,8 +2,8 @@
 """embed: chunks the note, embeds each chunk, stores the vectors.
 
 Source: revised if non-empty, else the original (a conversation without its
-box yet embeds the raw text). Composition: chunk text + "\\n" + one
-"clustering: <tag>" per concept kept. Concepts are filtered by document
+box yet embeds the raw text). Composition: chunk text + "\n" + one
+"clustering: " per concept kept. Concepts are filtered by document
 frequency (tags appearing in more than max_doc_freq of all notes are
 dropped) computed live as a terms aggregation. nomic-embed-text is
 symmetric: no query/passage prefixes of any kind. Re-embedding OVERWRITES:
@@ -80,7 +80,9 @@ def _keep_concepts(es: dict, tags: list, max_doc_freq: float) -> list:
         "size": 0,
         "aggs": {"tag_counts": {"terms": {"field": "tags", "size": 5000}}}})
     if res is None:
-        return tags
+        # ES briefly unavailable: retry rather than embed an unfiltered
+        # composition; the idempotent overwrite makes the redo clean.
+        raise _lib.Transient("tag frequency aggregation unavailable")
     total = res.get("hits", {}).get("total", {}).get("value", 0)
     if not total:
         return tags
@@ -110,14 +112,13 @@ def main() -> int:
         print("chunker produced no chunks", file=sys.stderr)
         return 1
 
-    tags = _keep_concepts(es, note.get("tags") or [],
-                          float(cfg.get("max_doc_freq", 0.8)))
-    suffix = " ".join(f"clustering: {t}" for t in tags)
-    texts = [f"{c}\n{suffix}" if suffix else c for c in chunks]
-
     embeddings = []
     batch = int(cfg.get("batch_size", 32))
     try:
+        tags = _keep_concepts(es, note.get("tags") or [],
+                              float(cfg.get("max_doc_freq", 0.8)))
+        suffix = " ".join(f"clustering: {t}" for t in tags)
+        texts = [f"{c}\n{suffix}" if suffix else c for c in chunks]
         for i in range(0, len(texts), batch):
             embeddings.extend(_embed_batch(provider, texts[i:i + batch]))
         _lib.es_delete_by_query(es, es.get("chunks_index") or "kairos-chunks",
@@ -125,11 +126,11 @@ def main() -> int:
         for i, (content, vector) in enumerate(zip(chunks, embeddings)):
             _lib.es_index(es, es.get("chunks_index") or "kairos-chunks",
                           f"{note_id}:{i}", {
-                              "note_id": note_id, "chunk_index": i,
-                              "content": content,
-                              "model": provider.get("embed_model"),
-                              "dense_vector": vector,
-                              "created_at": _lib.now_iso(),
+                          "note_id": note_id, "chunk_index": i,
+                          "content": content,
+                          "model": provider.get("embed_model"),
+                          "dense_vector": vector,
+                          "created_at": _lib.now_iso(),
                           })
         _lib.es_update(es, note_id, {"dense_vector": embeddings[0],
                                      "updated_at": _lib.now_iso()})
@@ -141,9 +142,9 @@ def main() -> int:
         return 2
 
     print(json.dumps({"job_type": job.get("job_type"), "note_id": note_id,
-                     "ok": True, "chunks": len(chunks),
-                     "kept_concepts": len(tags),
-                     "model": provider.get("embed_model")}))
+                      "ok": True, "chunks": len(chunks),
+                      "kept_concepts": len(tags),
+                      "model": provider.get("embed_model")}))
     return 0
 
 

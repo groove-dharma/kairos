@@ -67,4 +67,5 @@ def es_view(cfg) -> dict:
         "notes_index": cfg.get("notes_index", "kairos-notes"),
         "jobs_index": cfg.get("jobs_index", "kairos-jobs"),
         "chunks_index": cfg.get("chunks_index", "kairos-chunks"),
+        "links_index": cfg.get("links_index", "kairos-links"),
     }

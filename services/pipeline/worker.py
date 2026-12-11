@@ -59,18 +59,18 @@ async def execute_job(es: PipelineES, config: dict, handle: dict):
         "job": {k: v for k, v in handle.items() if k not in ("seq", "term")},
         "note": note,
         # The job's prompt travels inside config: every LLM script reads
-        # cfg["prompt"] (jobs.<name>.prompt in the cascade map). The job
+        # cfg["prompt"] (jobs.<job>.prompt in the cascade map). The job
         # payload still wins the merge, per the runner contract.
         "config": {**(job_cfg.get("config") or {}),
-                    "prompt": job_cfg.get("prompt"),
-                    **(handle.get("payload") or {})},
+                   "prompt": job_cfg.get("prompt"),
+                   **(handle.get("payload") or {})},
         "provider": {**cfg.provider_view(config), "model": cfg.resolve_model(config, job_type)},
         "es": cfg.es_view(config),
         "document_types": config.get("document_types") or {},
     }
 
     outcome = await run_script(cfg.script_path(config, job_type), payload,
-                              cfg.timeout_of(config, job_type))
+                               cfg.timeout_of(config, job_type))
     code = outcome["exit_code"]
 
     if code == EXIT_SUCCESS:
@@ -117,6 +117,13 @@ async def main():
     try:
         log.info("pipeline worker up: %d job(s) declared, concurrency=%d, poll=%ss",
                  len(config["jobs"]), concurrency, poll_secs)
+        # Failsafe: the board must exist before the first board read.
+        created = await es.ensure_indices([
+            es_view["notes_index"], es_view["jobs_index"],
+            es_view["chunks_index"], es_view["links_index"],
+        ])
+        if created:
+            log.info("startup index checkup: created %d missing index(es)", created)
         reaped = await es.reap_expired()
         if reaped:
             log.info("startup reap: %d lease-expired job(s) returned to the retry queue", reaped)

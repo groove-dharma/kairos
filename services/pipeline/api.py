@@ -35,11 +35,18 @@ es = PipelineES(
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Failsafe: the board must exist before the first note or job is written.
+    created = await es.ensure_indices([
+        es_view["notes_index"], es_view["jobs_index"],
+        es_view["chunks_index"], es_view["links_index"],
+    ])
+    if created:
+        print(f"startup index checkup: created {created} missing index(es)")
     yield
     await es.close()
 
 
-APP_VERSION = os.environ.get("PIPELINE_VERSION")  # the chart's appVersion, injected by the deployment; bumping it rolls the pods
+APP_VERSION = os.environ.get("PIPELINE_VERSION") # the chart's appVersion, injected by the deployment; bumping it rolls the pods
 
 app = FastAPI(title="kairos pipeline", version=APP_VERSION or "dev", lifespan=lifespan)
 
@@ -54,7 +61,7 @@ async def health():
 
 class NoteCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    original: str = Field(default="")  # voice notes are born empty; transcribe fills it
+    original: str = Field(default="") # voice notes are born empty; transcribe fills it
     doc_type: str | None = None
     source: str = "manual"
     title: str | None = None
@@ -64,7 +71,7 @@ class NoteCreate(BaseModel):
     conversation_id: str | None = None
     box_index: int | None = None
     covers_until: str | None = None
-    created_at: str | None = None  # ISO; lets the capture daemon set the real recording time
+    created_at: str | None = None # ISO; lets the capture daemon set the real recording time
 
 
 # Recordings carry their real time in the filename (device-local).
@@ -80,9 +87,9 @@ def _s3_client():
         "S3_ENDPOINT", "http://minio.data.svc.cluster.local:9000"
     ).replace("http://", "").replace("https://", "")
     return minio.Minio(endpoint,
-                        access_key=os.environ["S3_ACCESS_KEY"],
-                        secret_key=os.environ["S3_SECRET_KEY"],
-                        secure=False)
+                       access_key=os.environ["S3_ACCESS_KEY"],
+                       secret_key=os.environ["S3_SECRET_KEY"],
+                       secure=False)
 
 
 def _duration_of(data: bytes) -> float | None:
@@ -112,7 +119,7 @@ def _recorded_at(provided: str | None, filename: str) -> str:
     if m:
         try:
             naive = datetime.strptime(f"{m.group(1)} {m.group(2)}",
-                                      "%Y-%m-%d %H-%M-%S")
+                                       "%Y-%m-%d %H-%M-%S")
             local = naive.replace(tzinfo=ZoneInfo(TZ_DISPOSITIVO))
             return local.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         except ValueError:
@@ -200,7 +207,7 @@ async def _create_audio_note(request: Request) -> dict:
     if duration < MIN_AUDIO_SECS:
         raise HTTPException(status_code=400,
                             detail=f"audio too short: {duration:.2f}s "
-                                   f"(minimum {MIN_AUDIO_SECS}s)")
+                            f"(minimum {MIN_AUDIO_SECS}s)")
 
     bucket, key = "audios", (upload.filename or f"{uuid.uuid4()}.bin")
     try:
@@ -260,7 +267,7 @@ async def create_note(request: Request):
         raise HTTPException(status_code=422,
                             detail=f"unknown doc_type: {body.doc_type}")
     if body.source == "audio" or (body.doc_type
-                                  and "transcribe" in _initial_queue(body.doc_type)):
+            and "transcribe" in _initial_queue(body.doc_type)):
         raise HTTPException(status_code=422,
                             detail="voice notes arrive with their audio: post the "
                                    "multipart form (file, optional doc_type, "

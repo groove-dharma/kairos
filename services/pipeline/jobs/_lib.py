@@ -77,7 +77,11 @@ def es_delete_by_query(es: dict, index: str, field: str, value: str) -> None:
 
 
 def es_search(es: dict, index: str, body: dict):
-    """Returns parsed hits or None when the index is unborn or ES is briefly down."""
+    """Returns parsed hits, or None only while ES is briefly unavailable
+    (502/503/504: shard birth window, overload). A missing index is NOT
+    tolerated: the startup checkup materializes the work indexes, so a
+    404 after boot is a real bug and surfaces as a retryable error with
+    the code visible in the message."""
     base = (es.get("url") or "http://localhost:9200").rstrip("/")
     req = urllib.request.Request(
         f"{base}/{index}/_search", data=json.dumps(body).encode("utf-8"),
@@ -86,7 +90,7 @@ def es_search(es: dict, index: str, body: dict):
         with urllib.request.urlopen(req, timeout=30) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        if exc.code in (404, 502, 503, 504):
+        if exc.code in (502, 503, 504):
             return None
         raise Transient(f"search HTTP {exc.code}: {exc.read()[:300]}") from exc
     except (urllib.error.URLError, TimeoutError) as exc:
