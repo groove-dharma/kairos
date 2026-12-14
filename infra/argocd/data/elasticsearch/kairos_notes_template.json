@@ -32,7 +32,7 @@
             }
           }
         },
-        "dense_vector":    { "type": "dense_vector", "dims": 768,
+        "dense_vector":    { "type": "dense_vector", "dims": 1024,
                              "index": true, "similarity": "cosine" },
         "created_at":      { "type": "date" },
         "updated_at":      { "type": "date" },

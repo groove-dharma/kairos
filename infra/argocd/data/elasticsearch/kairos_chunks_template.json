@@ -13,7 +13,7 @@
         "chunk_index":  { "type": "integer" },
         "content":      { "type": "text" },
         "model":        { "type": "keyword" },
-        "dense_vector": { "type": "dense_vector", "dims": 768,
+        "dense_vector": { "type": "dense_vector", "dims": 1024,
                            "index": true, "similarity": "cosine" },
         "meta":         { "type": "object", "dynamic": false },
         "created_at":   { "type": "date" }
