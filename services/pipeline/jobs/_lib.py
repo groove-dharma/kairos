@@ -105,7 +105,9 @@ def _chat_body(provider: dict, messages: list, max_tokens: int,
     if not base:
         raise Permanent("provider base_url not configured")
     body = {
-        "model": provider["chat_model"],
+        # Per-job model (the worker injects the resolved one); the global
+        # chat model is the fallback.
+        "model": provider.get("model") or provider["chat_model"],
         "messages": messages,
         "max_tokens": max_tokens,
         "reasoning_effort": reasoning_effort,

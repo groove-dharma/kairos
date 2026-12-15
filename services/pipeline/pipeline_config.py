@@ -43,11 +43,13 @@ def timeout_of(cfg, job_type: str) -> int:
 
 
 def resolve_model(cfg, job_type: str):
-    """chat -> provider chat model; embed -> provider embed model; null -> None."""
+    """chat -> provider chat model; embed -> provider embed model; null ->
+    None. Any other value is a literal model name passed through as-is:
+    a job can pin a specific model without adding a provider key."""
     kind = get_job(cfg, job_type).get("model")
     if kind is None:
         return None
-    return cfg["provider"][f"{kind}_model"]
+    return cfg["provider"].get(f"{kind}_model", kind)
 
 
 def provider_view(cfg) -> dict:

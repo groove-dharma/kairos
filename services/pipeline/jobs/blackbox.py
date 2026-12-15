@@ -41,6 +41,28 @@ def _normalize(box: str) -> str:
     return box
 
 
+def _unwrap_json(box: str) -> str:
+    """Some models wrap the whole box in a single-key JSON object (a habit
+    borrowed from the JSON-returning jobs) even when asked for plain
+    text. When the content between the markers parses as a JSON object
+    with exactly one string value, that string is the real box."""
+    stripped = box.strip()
+    if not stripped.startswith(OPEN) or not stripped.rstrip().endswith(CLOSE):
+        return box
+    inner = stripped[len(OPEN):].strip()
+    if inner.endswith(CLOSE):
+        inner = inner[: -len(CLOSE)].strip()
+    try:
+        parsed = json.loads(inner)
+    except (json.JSONDecodeError, ValueError):
+        return box
+    if isinstance(parsed, dict) and len(parsed) == 1:
+        value = next(iter(parsed.values()))
+        if isinstance(value, str) and value.strip():
+            return f"{OPEN}\n{value.strip()}\n{CLOSE}\n"
+    return box
+
+
 def build(payload: dict):
     """Does the work; returns (exit_code, result_dict). Shared with revise."""
     job = payload.get("job") or {}
@@ -75,7 +97,7 @@ def build(payload: dict):
             max_tokens=int(cfg.get("max_tokens", 32768)),
             reasoning_effort=cfg.get("reasoning_effort", "high"),
             timeout=int(cfg.get("call_timeout", 570)))
-        box = _normalize(box)
+        box = _unwrap_json(_normalize(box))
         if not box.startswith(OPEN) or not box.rstrip().endswith(CLOSE):
             # Fail-closed: a box that still does not validate is never written.
             return 1, {"error": "box failed marker validation after normalize"}
@@ -87,7 +109,8 @@ def build(payload: dict):
         return 2, {"error": str(exc)}
 
     return 0, {"ok": True, "box_len": len(box), "source_chars": len(original),
-               "markers": "en", "model": provider.get("chat_model")}
+               "markers": "en",
+               "model": provider.get("model") or provider.get("chat_model")}
 
 
 def main() -> int:
