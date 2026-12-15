@@ -2,14 +2,19 @@
 """transcribe: audio attachment to text, written as the note's original.
 
 Downloads the attachment from MinIO, measures with ffprobe, converts only
-formats the transcription endpoint does not accept, picks the model by
-duration (primary under the threshold, fallback above or on refusal) and
-sends one multipart request to the attestation proxy: the proxy is the
-single door to Tinfoil for chat, embeddings and audio alike. Long audios
-(at or above the threshold) fail closed until the chunk job exists.
+formats the transcription endpoint does not accept, and sends one multipart
+request per piece to the attestation proxy: the proxy is the single door
+to Tinfoil for chat, embeddings and audio alike.
+
+Long audio: the upstream caps ONE call at duration_threshold seconds
+(vllm's max audio decode). Audio at or above the threshold is split into
+sequential chunks of chunk_secs with ffmpeg's segment muxer; each chunk
+goes through the same single-call path (primary, then fallback on
+refusal); the texts are joined in order into the note's original.
 """
 
 import asyncio
+import glob
 import json
 import os
 import subprocess
@@ -44,6 +49,18 @@ def _convert_mp3(src, dst):
         capture_output=True, text=True, timeout=300).returncode == 0
 
 
+def _segment(src, tmp, chunk_secs):
+    """Split the audio into sequential mp3 chunks, re-encoded (robust
+    boundaries; same codec path as the plain conversion)."""
+    pattern = os.path.join(tmp, "chunk_%03d.mp3")
+    subprocess.run(
+        ["ffmpeg", "-i", src, "-f", "segment", "-segment_time", str(chunk_secs),
+         "-codec:a", "libmp3lame", "-b:a", "128k", "-nostdin", "-nostats",
+         "-loglevel", "error", "-y", pattern],
+        capture_output=True, text=True, timeout=600, check=True)
+    return sorted(glob.glob(os.path.join(tmp, "chunk_*.mp3")))
+
+
 def _http_call(base_url, path, name, content_type, model, timeout):
     """One multipart POST to the proxy's /audio/transcriptions."""
     import aiohttp
@@ -65,6 +82,25 @@ def _http_call(base_url, path, name, content_type, model, timeout):
                 return body
 
     return asyncio.run(call())
+
+
+def _transcribe_one(base_url, path, name, content_type, primary, fallback,
+                    request_timeout):
+    """One file through the call path: primary, fallback on refusal."""
+    model = primary
+    try:
+        resp = _http_call(base_url, path, name, content_type, model,
+                          request_timeout)
+    except Exception as exc:
+        if model == primary:
+            print(f"primary refused ({exc}); falling back", file=sys.stderr)
+            model = fallback
+            resp = _http_call(base_url, path, name, content_type, model,
+                              request_timeout)
+        else:
+            raise
+    text = (resp.get("text") or "").strip()
+    return model, text
 
 
 def main() -> int:
@@ -105,36 +141,43 @@ def main() -> int:
             mc.fget_object(bucket, key, src)
 
             duration, format_name = _ffprobe(src)
-            forward = src
-            name = os.path.basename(key)
-            content_type = "application/octet-stream"
-            if _needs_conversion(format_name):
-                mp3 = os.path.join(tmp, "audio.mp3")
-                if _convert_mp3(src, mp3):
-                    forward = mp3
-                    name = name.rsplit(".", 1)[0] + ".mp3"
-                    content_type = "audio/mpeg"
-
-            threshold = float(cfg.get("duration_threshold", 1800))
-            if duration and duration >= threshold:
-                print(f"audio is {duration:.0f}s (threshold {threshold:.0f}s): "
-                      "long-audio chunking is not built yet", file=sys.stderr)
-                return 1
-
-            timeout = float(cfg.get("request_timeout", 60))
+            threshold = float(cfg.get("duration_threshold", 600))
+            chunk_secs = int(cfg.get("chunk_secs", 300))
+            request_timeout = float(cfg.get("request_timeout", 60))
             primary = cfg.get("primary_model", "voxtral-small-24b")
             fallback = cfg.get("fallback_model", "whisper-large-v3-turbo")
-            model = primary if (duration or 0) < threshold else fallback
-            try:
-                resp = _http_call(base_url, forward, name, content_type, model, timeout)
-            except Exception as exc:
-                if model == primary:
-                    print(f"primary refused ({exc}); falling back", file=sys.stderr)
-                    model = fallback
-                    resp = _http_call(base_url, forward, name, content_type, model, timeout)
-                else:
-                    raise
-            text = ((resp.get("text") or "")).strip()
+
+            chunks = 1
+            if duration and duration >= threshold:
+                # The upstream caps one call: split and go piece by piece.
+                pieces = _segment(src, tmp, chunk_secs)
+                if not pieces:
+                    raise _lib.Permanent("segmenter produced no chunks")
+                chunks = len(pieces)
+                texts, used = [], None
+                for piece in pieces:
+                    model, text = _transcribe_one(
+                        base_url, piece, os.path.basename(piece),
+                        "audio/mpeg", primary, fallback, request_timeout)
+                    used = model
+                    if text:
+                        texts.append(text)
+                model = used
+                text = "\n\n".join(texts)
+            else:
+                forward = src
+                name = os.path.basename(key)
+                content_type = "application/octet-stream"
+                if _needs_conversion(format_name):
+                    mp3 = os.path.join(tmp, "audio.mp3")
+                    if _convert_mp3(src, mp3):
+                        forward = mp3
+                        name = name.rsplit(".", 1)[0] + ".mp3"
+                        content_type = "audio/mpeg"
+                model, text = _transcribe_one(
+                    base_url, forward, name, content_type,
+                    primary, fallback, request_timeout)
+
             if not text:
                 raise _lib.Permanent("transcription came back empty")
 
@@ -142,7 +185,7 @@ def main() -> int:
                 "original": text,
                 "updated_at": _lib.now_iso(),
                 "metadata": {"transcription": {
-                    "model": model, "duration": duration,
+                    "model": model, "duration": duration, "chunks": chunks,
                 }},
             })
     except _lib.Permanent as exc:
@@ -160,7 +203,7 @@ def main() -> int:
 
     print(json.dumps({"job_type": job.get("job_type"), "note_id": note_id,
                       "ok": True, "text_len": len(text),
-                      "duration": duration, "model": model}))
+                      "duration": duration, "model": model, "chunks": chunks}))
     return 0
 
 

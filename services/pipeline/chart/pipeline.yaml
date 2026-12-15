@@ -100,12 +100,13 @@ jobs:
     phase: 2
     followups: [concepts, references]
     model: null
-    timeout_secs: 300
+    timeout_secs: 600
     prompt: null
     config:
       primary_model: voxtral-small-24b
       fallback_model: whisper-large-v3-turbo
-      duration_threshold: 1800 # at or above: chunking (not built yet) fails closed
+      duration_threshold: 600 # at or above: the upstream caps one call at this; split into chunks
+      chunk_secs: 300 # chunk size for the split
       request_timeout: 60 # per SDK call
       bucket: audios
 
