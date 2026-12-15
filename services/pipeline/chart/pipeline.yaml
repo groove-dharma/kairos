@@ -220,7 +220,7 @@ jobs:
     script: jobs/blackbox.py
     phase: 4
     followups: [metadata, title, embed]
-    model: chat
+    model: deepseek-v4-1-flash
     timeout_secs: 600
     prompt: |
       You are an archivist. Your craft: turn one long conversation into a
