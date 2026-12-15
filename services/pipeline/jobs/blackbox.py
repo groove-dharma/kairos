@@ -6,9 +6,9 @@ The conversation's black box IS its revision: embedding downstream reads it.
 New boxes carry the English protocol markers; the CONTENT is generated
 primarily in the language of the conversation being compacted (the prompt
 enforces it). Boxes written with the historical Spanish markers stay
-readable forever: readers use the marker lists in _lib. Callable as a
-standalone job (queued directly by the automation that watches chat
-history) and invoked by revise for conversations.
+readable forever: readers use the marker lists in _lib. Queued as a
+standalone job: by the worker for boxed doc types, and directly by the
+automation that watches chat history.
 
 Fail-closed: a box that does not validate (exact opening marker, closing
 marker) is never written; nothing is left half-done.
@@ -64,7 +64,7 @@ def _unwrap_json(box: str) -> str:
 
 
 def build(payload: dict):
-    """Does the work; returns (exit_code, result_dict). Shared with revise."""
+    """Does the work; returns (exit_code, result_dict)."""
     job = payload.get("job") or {}
     note = payload.get("note") or {}
     cfg = payload.get("config") or {}
@@ -123,6 +123,10 @@ def main() -> int:
     code, result = build(payload)
     result = {"job_type": job.get("job_type"),
               "note_id": job.get("note_id"), **result}
+    if code != 0:
+        # The board's last_error is built from stderr; inline results are
+        # discarded on failure, so the error must also travel this way.
+        print(result.get("error") or "blackbox failed", file=sys.stderr)
     print(json.dumps(result))
     return code
 

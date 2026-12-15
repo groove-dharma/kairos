@@ -2,7 +2,8 @@
 """revise: applies the revision declared for the note's doc type.
 
 The treatment lives in the cascade map (document_types.<type>.treatment):
-- box: the note's revision is its box; delegated to the blackbox job.
+- box: the note's revision is its box; the worker queues the blackbox job
+  for boxed types - this script never sees them.
 - none: no revision; revised stays empty and abstract/embedding use the
   original.
 - format: one chat pass fixing form (grammar, headers, bullets, clarity)
@@ -16,7 +17,6 @@ import json
 import sys
 
 import _lib
-import blackbox
 
 SCHEMA = {
     "type": "object",
@@ -39,13 +39,6 @@ def main() -> int:
     doc_type = note.get("doc_type") or "plaintext"
     treatment = (types.get(doc_type) or {}).get("treatment") or {}
     revision = treatment.get("revision", "format")
-
-    if revision == "box":
-        code, box_result = blackbox.build(payload)
-        print(json.dumps({"job_type": job.get("job_type"),
-                          "note_id": note_id, "ok": code == 0,
-                          "delegated": "blackbox", "blackbox": box_result}))
-        return code
 
     if revision == "none":
         print(json.dumps({"job_type": job.get("job_type"), "note_id": note_id,

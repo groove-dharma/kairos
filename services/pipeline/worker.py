@@ -20,6 +20,21 @@ def _excluded_steps(config: dict, note: dict) -> set:
     return set(steps.get("not_include") or [])
 
 
+def _revision_job(config: dict, note: dict) -> str:
+    """The job that fills the revision step for this note's doc type.
+
+    The cascade map's treatment table determines it; the worker only
+    applies what the yaml declares. box -> the blackbox job (it owns the
+    archivist prompt, its model and its config); every other treatment
+    -> revise, which reports its own skips."""
+    types = config.get("document_types") or {}
+    doc_type = note.get("doc_type") or ""
+    treatment = (types.get(doc_type) or {}).get("treatment") or {}
+    if treatment.get("revision") == "box":
+        return "blackbox"
+    return "revise"
+
+
 def _expand_followups(config: dict, job_type: str, excluded: set) -> list:
     """Followups to queue after job_type, with excluded steps skipped.
 
@@ -86,9 +101,12 @@ async def execute_job(es: PipelineES, config: dict, handle: dict):
             if f not in queued_followups:
                 log.info("skipped step %s for note %s (not_include)", f, note_id)
         for followup in queued_followups:
-            await es.enqueue(note_id, followup,
-                             cfg.get_job(config, followup).get("phase", 0))
-            log.info("queued followup %s for note %s", followup, note_id)
+            target = followup
+            if followup == "revise":
+                target = _revision_job(config, note)
+            await es.enqueue(note_id, target,
+                             cfg.get_job(config, target).get("phase", 0))
+            log.info("queued followup %s for note %s", target, note_id)
     else:
         error = outcome["error"] or f"exit code {code}"
         dead = await es.fail(handle, error, handle["attempts"])

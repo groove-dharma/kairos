@@ -210,8 +210,8 @@ jobs:
       4. Keep the note's language. Return the full revised note as
       JSON {"revised": "..."}.
     config:
-      max_input_chars: 60000 # single pass in v1
-      max_tokens: 6000 # long notes need a long output budget
+      max_input_chars: 350000 # single pass in v1
+      max_tokens: 12000 # long notes need a long output budget
       reasoning_effort: medium
       # the revision each doc type gets is not here: it lives in
       # document_types..treatment (box | none | format)
@@ -328,7 +328,7 @@ jobs:
       - Does the ERROR LOG speak only of the conversation's AI?
       Fix whatever fails before responding.
     config:
-      max_input_chars: 100000 # single pass in v1
+      max_input_chars: 400000 # single pass in v1
       max_tokens: 32768 # a dense box is long; lower it if the endpoint rejects
       reasoning_effort: high # fidelity pass: reasoning buys selection quality
       call_timeout: 570 # inside the job timeout
