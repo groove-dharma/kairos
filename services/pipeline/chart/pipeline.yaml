@@ -74,7 +74,7 @@ document_types:
     treatment:
       revision: format
       steps:
-        not_include: [transcribe, related_concepts]
+        not_include: [transcribe]
 
 worker:
   concurrency: 3
