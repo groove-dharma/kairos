@@ -42,7 +42,6 @@ links_index: kairos-links # note-to-note links, written by the linking job
 # in its place, so the chain never breaks.
 document_types:
   ai-conversation:
-    magic_patterns: ['%"role":%', '%"content":%', '%"assistant":%', '%"user"%'] # ALL must match
     treatment:
       revision: box # the conversation's box IS its revision
       steps:
@@ -80,7 +79,7 @@ document_types:
 worker:
   concurrency: 3
   poll_secs: 2
-  lease_secs: 720 # must stay above every job timeout: covers a worker dying mid-run
+  lease_secs: 1440 # must stay above every job timeout: covers a worker dying mid-run
   max_attempts: 5 # total runs per job; the 5th fall is dead
   backoff_secs: [60, 300, 900, 1800]
 
@@ -222,7 +221,7 @@ jobs:
     phase: 4
     followups: [metadata, title, embed]
     model: deepseek-v4-1-flash
-    timeout_secs: 600
+    timeout_secs: 1000
     prompt: |
       You are an archivist. Your craft: turn one long conversation into a
       RECOVERY RECORD - the document that replaces it for any future reader.
@@ -329,10 +328,10 @@ jobs:
       - Does the ERROR LOG speak only of the conversation's AI?
       Fix whatever fails before responding.
     config:
-      max_input_chars: 400000 # single pass in v1
+      max_input_chars: 700000 # single pass in v1
       max_tokens: 32768 # a dense box is long; lower it if the endpoint rejects
       reasoning_effort: high # fidelity pass: reasoning buys selection quality
-      call_timeout: 570 # inside the job timeout
+      call_timeout: 900 # inside the job timeout
 
   metadata:
     script: jobs/metadata.py
