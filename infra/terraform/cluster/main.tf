@@ -9,6 +9,8 @@ resource "minikube_cluster" "kairos" {
   memory       = var.memory
   disk_size    = var.disk_size
 
+  cni = "calico"
+
   addons = [
     "default-storageclass",
     "storage-provisioner",
